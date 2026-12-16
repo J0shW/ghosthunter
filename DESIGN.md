@@ -54,7 +54,7 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 
 ## Build order
 
-Done so far: steps 1, 2 and 4, plus the 5-night run with 3 hearts (each curse costs one), ranks and a saved best score from step 3.
+Done so far: steps 1, 2, 4 and 5 (art, effects, sound and music), plus the 5-night run with 3 hearts (each curse costs one), ranks and a saved best score from step 3.
 
 1. **Core night**: inverse scoring, chill numbers, oil, trail, curse loss, go home. Playable on the phone link.
 2. **Kit and scouting**: rewards for rows and columns, the three items, ghost scouting.
