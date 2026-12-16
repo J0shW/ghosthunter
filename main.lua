@@ -638,7 +638,7 @@ function draw_ground()
  -- glenda's lantern lights the graves near the cursor
  if state=="dig" and not ongate and not inkit then
   local x,y=tilexy(cur)
-  lantern_glow(x+6,y+8,22,2,13)
+  lantern_glow(x+6,y+8,26,2,13)
  end
  -- drifting fog
  local fc=fogc[night]
@@ -671,54 +671,73 @@ function draw_hud()
 end
 
 function draw_grid()
- for li,f in pairs(fx) do
-  if f.line then
-   for i in all(f.line) do
-    local x,y=tilexy(i)
-    rect(x,y-1,x+tw-1,y+th-2,f.t%4<2 and 10 or 9)
-   end
-  end
- end
+ -- dark backing: the 1px gaps between plots form the grid lines
+ rectfill(gx-1,gy-1,gx+cols*tw-1,gy+rows*th-1,0)
  for i=1,#g do
   local c=g[i]
   local tx,ty=tilexy(i)
+  local x2,y2=tx+tw-2,ty+th-2
   local bob=sin(t/40+i/7)
-  stone(c.st,tx+1,ty)
   if c.open then
-   sspr(33,39,11,7,tx+1,ty+10)
+   -- dug: a sunken pit of dark earth
+   rectfill(tx,ty,x2,y2,2)
+   line(tx,ty,x2,ty,0)
+   line(tx,ty,tx,y2,0)
+   line(tx+1,y2,x2,y2,4)
+   line(x2,ty+1,x2,y2,4)
+   pset(tx+3,y2-2,4)
+   pset(tx+8,y2-3,4)
    if c.s==0 and c.split then
     -- specs: ghosts in blue, curses in red
-    print(c.gn,tx+3,ty+3,12)
-    print(c.n-c.gn,tx+7,ty+3,8)
+    print(c.gn,tx+2,ty+6,12)
+    print("/",tx+5,ty+6,13)
+    print(c.n-c.gn,tx+8,ty+6,8)
    elseif c.s==0 and c.n>0 then
-    print(c.n,tx+5,ty+3,1)
+    local nc=({12,11,10,9,8,8,14,14})[c.n]
+    print("\^w\^t"..c.n,tx+4,ty+4,0)
+    print("\^w\^t"..c.n,tx+3,ty+3,nc)
    elseif c.s==1 or c.s==3 then
-    ghost(c.sp,tx+3,ty+3+bob)
+    ghost(c.sp,tx+2,ty+4+bob)
    elseif c.s==2 then
     if t%8<4 then pal(14,8) end
-    spr(71,tx+3,ty+1)
+    spr(71,tx+2,ty+4)
     pal()
    end
   else
-   sspr(33,32,11,7,tx+1,ty+10)
+   -- undug: a raised grassy plot with its headstone
+   rectfill(tx,ty,x2,y2,3)
+   line(tx,ty,x2,ty,11)
+   line(tx,ty,tx,y2,11)
+   line(tx+1,y2,x2,y2,1)
+   line(x2,ty+1,x2,y2,1)
+   pset(tx+3,ty+13,11)
+   pset(tx+8,ty+12,11)
+   stone(c.st,tx+1,ty+1)
    if c.salted then
-    pset(tx+4,ty+11,7)
-    pset(tx+7,ty+12,7)
-    pset(tx+9,ty+11,7)
-    pset(tx+5,ty+13,6)
+    pset(tx+3,ty+12,7)
+    pset(tx+6,ty+13,7)
+    pset(tx+9,ty+12,7)
    end
    if (state=="end" or c.seen) and c.s>0 then
     -- show what was hiding
     if c.s==1 then
-     ghost(c.sp,tx+3,ty+2+bob)
+     ghost(c.sp,tx+2,ty+2+bob)
     else
-     spr(71,tx+3,ty+1)
+     spr(71,tx+2,ty+2)
     end
    elseif c.seen then
-    print("ok",tx+3,ty+3,3)
+    print("ok",tx+3,ty+4,3)
    end
    if c.flag then
-    sspr(44,32,5,7,tx+8,ty+7)
+    sspr(44,32,5,7,tx+7,ty+7)
+   end
+  end
+ end
+ for f in all(fx) do
+  if f.line then
+   for i in all(f.line) do
+    local x,y=tilexy(i)
+    rect(x-1,y-1,x+tw-1,y+th-1,f.t%4<2 and 10 or 9)
    end
   end
  end
@@ -726,11 +745,12 @@ function draw_grid()
   local tx,ty=tilexy(cur)
   local cc=t%16<8 and 10 or 9
   if tool then cc=({specs=12,salt=7,scout=14})[tool] end
-  local x1,y1,x2,y2=tx-1,ty-2,tx+tw-1,ty+th-1
-  local o=t%20<10 and 0 or 1
+  local x1,y1,x2,y2=tx-1,ty-1,tx+tw-1,ty+th-1
+  rect(x1,y1,x2,y2,cc)
+  local o=t%20<10 and 1 or 2
   for p in all({{x1-o,y1-o,1,1},{x2+o,y1-o,-1,1},{x1-o,y2+o,1,-1},{x2+o,y2+o,-1,-1}}) do
-   line(p[1],p[2],p[1]+p[3]*3,p[2],cc)
-   line(p[1],p[2],p[1],p[2]+p[4]*3,cc)
+   line(p[1],p[2],p[1]+p[3]*3,p[2],7)
+   line(p[1],p[2],p[1],p[2]+p[4]*3,7)
   end
  end
 end
