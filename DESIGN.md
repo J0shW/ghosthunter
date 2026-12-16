@@ -12,17 +12,19 @@ In minesweeper you avoid the hidden things. Here you **want** to dig some of the
 - **Curses** are the danger. They hide among the ghosts.
 - **Empty graves** are safe and score nothing, but they show a **chill number**: how many of the 8 neighbouring graves hold *something spooky*, ghost or curse.
 
-That number is the heart of the game. A "3" means three spooky graves nearby, but not how many of them are friends. Every dig next to a number is a gamble, and the tools exist to improve those odds.
+That number is the heart of the game. A "3" means three spooky graves nearby, but not how many of them are friends.
+
+**Frost** is the second clue. A dug grave that touches at least one curse is frosted over. A spooky grave whose numbered neighbours are all frost-free must be a ghost. Without frost, no amount of reasoning could tell a ghost from a curse, and every ghost dig was a lottery (see "Balance" below).
 
 ## One night (a round)
 
 1. A graveyard of 6×5 graves. The first dig is always safe and opens up an area, as in the current build.
 2. **Lantern oil = digs.** Each dig you choose costs 1 oil. Graves that open on their own (a 0 spreading to its neighbours) are free.
-3. **Dig up a ghost**: it joins the trail. These ghosts are *not safe yet*.
-4. **Dig up a curse**: the trail scatters and you lose every ghost found tonight. The night ends.
-5. **Go home** whenever you like, with the pause button or by digging the gate tile. The trail is banked and becomes permanent score. **Oil you didn't use carries over** to the next night, so leaving early is a real choice, not just a cowardly one.
+3. **Dig up a ghost**: it joins the trail. These ghosts are *not safe yet*. **Rising stakes:** the nth ghost in a trail is worth n spirit, so a trail of 1, 2, 3 or 4 ghosts is worth 1, 3, 6 or 10. Every dig makes the pot bigger and the fall harder.
+4. **Dig up a curse**: the trail scatters, you lose every ghost found tonight, and the curse costs one of your 3 hearts. The night ends.
+5. **Go home** whenever you like, using the gate under the graveyard. The trail's spirit is banked as permanent score. **Oil you didn't use carries over** to the next night, so leaving early is a real choice, not just a cowardly one.
 6. Running out of oil also sends you home, banking the trail.
-7. **Find every ghost in the graveyard** for a "full haunt" bonus: the trail counts double.
+7. **Find every ghost** and the night ends with the trail banked. The old "full haunt" x2 bonus almost never happened, so rising stakes replaced it.
 
 Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the next grave is touching a "2". Dig, or go home?
 
@@ -41,8 +43,9 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 ## A run (the meta loop)
 
 - A run is **5 nights** in a row: the churchyard, the hill, the old crypt, the swamp and the abbey. Each is more haunted: more curses for every ghost, and rarer ghosts.
-- Start with 10 oil, gain +8 each night, and keep whatever is left over.
-- Score = ghosts banked across the run. The best run is saved.
+- Ghosts and curses per night: 6/2, 6/2, 7/3, 7/3, 8/4.
+- Start with 8 oil, gain +5 each night, and keep whatever is left over.
+- Score = spirit banked across the run. The best run is saved. Ranks: skeptic, curious (10), ghost friend (20), medium (30), true believer (45).
 - **Ghost journal** (built): 12 species. Commons appear from night 1, uncommons from nights 2–3, rares (bogey, shade, banshee) only on nights 4–5, and the lost soul only by breaking a curse with salt. Only banked ghosts are recorded, so a cursed trail can lose a rare find. Scouting spends the most common ghost in the trail. Press X on the title screen to open the journal. The original plan: every ghost you bank is a species (around 12, from common "sheet" ghosts to rare ones that only appear in later nights). New species are recorded in a journal kept between runs. Filling the journal is the long-term goal, as in, finally, proof that ghosts exist. It's cosier than a savegame that gets wiped.
 
 ## Screen layout (128×128)
@@ -62,6 +65,12 @@ Done so far: steps 1, 2, 4 and 5 (art, effects, sound and music), plus the 5-nig
 4. **Journal and save**: ghost species, `cartdata` saving, journal screen.
 5. **Juice**: Glenda sprite, a title screen based on the cart art, dig and ghost animations, sound and music.
 
-## Numbers to tune by playtesting
+## Balance
 
-Grid 6×5 = 30 graves. Night 1: 6 ghosts and 2 curses, rising to night 5: 6 ghosts and 6 curses. Oil: 10, then +8 a night. The full-haunt multiplier, salt payout, and the scout cost of 1 ghost.
+`tools/sim.py` plays thousands of runs with a simple bot (it ignores the kit) and prints score spread, curse and death rates and oil left. Keep its settings in step with `main.lua`.
+
+The first version (6 ghosts every night, curses 2 to 6, oil 10 + 8, no frost) simulated badly. No ghost dig could ever be certain. The best strategy averaged about 3 ghosts a run. Most runs lost all hearts before the rare ghosts on nights 4–5. Runs ended with 12–34 unused oil, and full haunts almost never happened.
+
+With frost, the retuned numbers and rising stakes, cautious and greedy strategies average about the same (13–16 spirit) but greedy play swings far wider. 22–66% of runs lose all hearts depending on greed, and oil runs low (3–12 left), so it works as a clock. The ranks are set from that spread.
+
+Still to tune by playtesting: item drop rate, the salt payout and scout cost, and whether hearts should be 3.

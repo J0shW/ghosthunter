@@ -98,7 +98,8 @@ end
 function new_run()
  newsp={}
  banked=0
- oil=10
+ bghosts=0
+ oil=8
  hearts=3
  night=0
  kit={specs=1,salt=1,flask=0}
@@ -107,9 +108,9 @@ end
 
 function new_night()
  night+=1
- if night>1 then oil+=8 end
- nghost=6
- ncurse=min(1+night,6)
+ if night>1 then oil+=5 end
+ nghost=({6,6,7,7,8})[night]
+ ncurse=({2,2,3,3,4})[night]
  g={}
  for i=1,cols*rows do
   add(g,{s=0,n=0,gn=0,st=({0,11,22})[(i*7+night)%3+1]})
@@ -163,8 +164,15 @@ function place(first)
   for j in all(nbrs(i)) do
    if g[j].s>0 then g[i].n+=1 end
    if g[j].s==1 then g[i].gn+=1 end
+   if g[j].s==2 then g[i].fr=true end
   end
  end
+end
+
+-- rising stakes: the nth ghost
+-- in a trail is worth n
+function worth(n)
+ return n*(n+1)/2
 end
 
 function tilexy(i)
@@ -229,12 +237,12 @@ function dig(i)
   pose,poset=2,30
   local sp=species[c.sp]
   sfx(sp[3]==3 and 4 or 2)
-  say((sp[3]==3 and "rare! " or "")..(dget(c.sp)==0 and "new! " or "").."a "..sp[1].." ghost",sp[2]==5 and 6 or sp[2])
+  say((sp[3]==3 and "rare! " or "")..(dget(c.sp)==0 and "new! " or "")..sp[1].." +"..#trail.."  next +"..(#trail+1),sp[2]==5 and 6 or sp[2])
  end
  -- lines opened by the free first dig don't count
  check_lines(first)
  if found==nghost then
-  end_night("haunt")
+  end_night("all")
  elseif oil<=0 then
   end_night("dawn")
  end
@@ -348,17 +356,13 @@ end
 function end_night(why)
  result=why
  lost=0
- gain=#trail
+ gain=worth(#trail)
  if why=="curse" then
-  lost=#trail
+  lost=gain
   gain=0
  else
-  if why=="haunt" then
-   gain*=2
-   sfx(3)
-  else
-   sfx(7)
-  end
+  sfx(why=="all" and 3 or 7)
+  bghosts+=#trail
   -- banked ghosts go in the journal
   for id in all(trail) do
    if dget(id)==0 and not has(newsp,id) then add(newsp,id) end
@@ -493,15 +497,16 @@ function _update()
 end
 
 function end_run()
- best=dget(0)
+ best=dget(20)
  newbest=banked>best
- if newbest then dset(0,banked) best=banked end
+ if newbest then dset(20,banked) best=banked end
  endt=0
  state="over"
  music(0,500,7)
 end
 
-ranks={{0,"skeptic"},{10,"curious"},{25,"ghost friend"},{40,"medium"},{55,"true believer"}}
+-- thresholds from tools/sim.py
+ranks={{0,"skeptic"},{10,"curious"},{20,"ghost friend"},{30,"medium"},{45,"true believer"}}
 function rank(n)
  local r=ranks[1][2]
  for v in all(ranks) do
@@ -687,6 +692,20 @@ function draw_grid()
    line(x2,ty+1,x2,y2,4)
    pset(tx+3,y2-2,4)
    pset(tx+8,y2-3,4)
+   if c.s==0 and c.fr then
+    -- frost: a curse is touching this grave
+    rect(tx,ty,x2,y2,12)
+    for p in all({{tx,ty},{x2,ty},{tx,y2},{x2,y2}}) do
+     pset(p[1],p[2],7)
+    end
+    line(tx+1,ty+1,x2-1,ty+1,7)
+    for k=2,9,3 do
+     pset(tx+k,ty+2,12)
+     pset(tx+k+1,ty+2,6)
+    end
+    pset(tx+1,y2-1,7)
+    pset(x2-1,y2-1,7)
+   end
    if c.s==0 and c.split then
     -- specs: ghosts in blue, curses in red
     print(c.gn,tx+2,ty+6,12)
@@ -767,7 +786,7 @@ function draw_side()
  lantern_glow(x+9,24,9,1,2)
  glenda(pose,x+3,14)
  print("trail",x+21,16,14)
- print(#trail,x+21,23,#trail>0 and 7 or 13)
+ print("+"..worth(#trail),x+21,23,#trail>0 and 10 or 13)
  for k=1,min(#trail,10) do
   ghost(trail[k],x+3+(k-1)%5*8,32+(k-1)\5*9+sin(t/30+k/5))
  end
@@ -798,7 +817,7 @@ function draw_gate()
  rectfill(gx,y,gx+w,y+8,col)
  rect(gx,y,gx+w,y+8,ongate and 10 or 2)
  local s="go home"
- if #trail>0 then s=s.." +"..#trail end
+ if #trail>0 then s=s.." +"..worth(#trail) end
  print(s,gx+w/2-#s*2+1,y+2,ongate and 0 or 15)
  rectfill(0,111,127,127,0)
  line(0,111,127,111,2)
@@ -845,15 +864,15 @@ function draw_end()
   title,col,p="cursed!",8,0
   line="trail scattered: -"..lost
   if hearts<=0 then line="your nerve is gone..." end
- elseif result=="haunt" then
-  title,col,p="full haunt!",10,2
-  line="all ghosts found x2: +"..gain
+ elseif result=="all" then
+  title,col,p="every ghost found!",10,2
+  line="spirit banked: +"..gain
  elseif result=="dawn" then
   title,col,p="out of oil",9,0
   line="you head home: +"..gain
  else
   title,col,p="home safe",11,2
-  line="ghosts banked: +"..gain
+  line="spirit banked: +"..gain
  end
  glenda(p,56,29+(p==2 and sin(t/30)*2 or 0))
  if result=="curse" then
@@ -861,11 +880,11 @@ function draw_end()
  end
  ocprint(title,48,col)
  cprint(line,58,7)
- cprint("home: "..banked.." ghosts",68,10)
+ cprint("total spirit: "..banked,68,10)
  if result=="curse" then
   cprint("-1 ♥   "..hearts.." left",78,8)
  elseif night<nights then
-  cprint("oil "..oil.." +8 next night",78,6)
+  cprint("oil "..oil.." +5 next night",78,6)
  end
  if endt>20 and t%30<20 then
   local s="🅾️ next night"
@@ -888,6 +907,14 @@ function hills()
  circfill(64,196,104,2)
  fillp()
 end
+
+tips={
+ "numbers count ghosts and curses",
+ "frost: a curse touches it",
+ "each ghost is worth more",
+ "a curse scatters your trail",
+ "go home to bank your spirit",
+}
 
 function draw_title()
  sky(127)
@@ -920,8 +947,10 @@ function draw_title()
  line(0,117,127,117,2)
  if t%30<20 then print("🅾️ start",4,120,10) end
  print("❎ journal "..known().."/"..#species,60,120,13)
- local b=dget(0)
+ local b=dget(20)
  if b>0 then oprint("best "..b,7,46,6,0) end
+ local tip=tips[t\150%#tips+1]
+ oprint(tip,64-#tip*2,109,15,0)
 end
 
 function draw_over()
@@ -940,7 +969,7 @@ function draw_over()
  local cheer=hearts>0
  glenda(cheer and 2 or 0,8,70+(cheer and sin(t/30)*2 or 0),3)
  ocprint(cheer and "the sun rises" or "run over",8,cheer and 10 or 8)
- ocprint(banked.." ghosts befriended",20,7)
+ ocprint(banked.." spirit, "..bghosts.." ghosts",20,7)
  ocprint("rank: "..rank(banked),30,10)
  ocprint(newbest and "new best!" or "best: "..best,40,newbest and 11 or 6)
  for k,id in ipairs(newsp) do

@@ -8,7 +8,7 @@ new_run()
 dig(15)
 local before=0 for k,v in pairs(kit) do before+=v end
 ck("first dig gives no items",before==2)
-ck("first dig is free",oil==10)
+ck("first dig is free",oil==8)
 -- find cells
 local curse,ghost,num,hid
 for i=1,#g do local c=g[i]
@@ -43,7 +43,7 @@ ck("ghost dig costs oil and joins trail",oil==o+2 and #trail==2 and g[ghost].sp>
 local c3
 for i=1,#g do if g[i].s==2 and not g[i].open then c3=i break end end
 g[c3].flag=false dig(c3)
-ck("curse ends night, -1 heart, trail lost",state=="end" and hearts==2 and lost==2)
+ck("curse ends night, -1 heart, trail lost",state=="end" and hearts==2 and lost==3)
 -- journal: banking records species
 for id=1,#species do dset(id,0) end
 new_run() dig(15)
@@ -67,3 +67,31 @@ new_run() dig(15)
 for i=1,#g do if g[i].s==1 then dig(i) break end end
 for i=1,#g do if g[i].s==2 and not g[i].open then g[i].flag=false dig(i) break end end
 ck("cursed trail not recorded",known()==0)
+-- rising stakes
+ck("trail worth 1,3,6,10",worth(1)==1 and worth(2)==3 and worth(3)==6 and worth(4)==10)
+new_run() dig(15)
+local gs={}
+for i=1,#g do if g[i].s==1 then add(gs,i) end end
+dig(gs[1]) dig(gs[2]) dig(gs[3])
+local b0=banked
+end_night("home")
+ck("banking 3 ghosts gives 6 spirit",banked==b0+6 and bghosts==3)
+-- frost marks exactly the graves touching a curse
+local okf=true
+for i=1,#g do
+ local touch=false
+ for j in all(nbrs(i)) do if g[j].s==2 then touch=true end end
+ if (g[i].fr or false)!=touch then okf=false end
+end
+ck("frost marks graves touching a curse",okf)
+-- per-night counts
+new_run()
+local okn=true
+for nt=1,5 do
+ night=nt-1 new_night() dig(15)
+ local ng,nc=0,0
+ for c in all(g) do if c.s==1 then ng+=1 elseif c.s==2 then nc+=1 end end
+ if ng!=({6,6,7,7,8})[nt] or nc!=({2,2,3,3,4})[nt] then okn=false end
+end
+ck("ghosts 6,6,7,7,8 and curses 2,2,3,3,4",okn)
+ck("oil +5 a night",oil==8+5*4)
