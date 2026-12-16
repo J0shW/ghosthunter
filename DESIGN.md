@@ -28,7 +28,7 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 
 ## Tilting the odds
 
-**Clear a row or a column** (every grave in it opened) to earn a pick from Glenda's kit, which keeps the existing row-reward idea. Each item is a one-shot:
+**Clear a row or a column** (every grave in it opened) to earn a random item from Glenda's kit, which keeps the existing row-reward idea. Lines opened by the free first dig don't count. A run starts with 1 specs and 1 salt, and items carry over between nights. Each item is a one-shot:
 
 | Item | Use it on | Effect |
 |---|---|---|
@@ -53,6 +53,8 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 - Bottom: kit items and "go home".
 
 ## Build order
+
+Done so far: steps 1 and 2, plus the 5-night run with 3 hearts (each curse costs one), ranks and a saved best score from step 3.
 
 1. **Core night**: inverse scoring, chill numbers, oil, trail, curse loss, go home. Playable on the phone link.
 2. **Kit and scouting**: rewards for rows and columns, the three items, ghost scouting.
