@@ -32,6 +32,52 @@ items={
  {"scout",6,"send a ghost to peek"},
 }
 
+-- ghost species: name, colour,
+-- rarity (1 common 2 uncommon
+-- 3 rare 4 salt only), first night
+species={
+ {"sheet",7,1,1},
+ {"wisp",12,1,1},
+ {"dusty",6,1,1},
+ {"jack",9,1,1},
+ {"moss",11,2,2},
+ {"giggles",15,2,2},
+ {"glimmer",10,2,3},
+ {"digger",4,2,3},
+ {"bogey",3,3,4},
+ {"shade",5,3,4},
+ {"banshee",8,3,5},
+ {"lost soul",14,4,9},
+}
+weights={6,3,1}
+
+-- a random species that can
+-- appear on this night
+function roll()
+ local bag={}
+ for id,sp in ipairs(species) do
+  if sp[4]<=night then
+   for k=1,weights[sp[3]] or 0 do add(bag,id) end
+  end
+ end
+ return rnd(bag)
+end
+
+-- journal: dget(id) is how many of
+-- that species have been banked
+function known()
+ local n=0
+ for id=1,#species do
+  if dget(id)>0 then n+=1 end
+ end
+ return n
+end
+
+function gcol(id)
+ pal(7,species[id][2])
+ if species[id][2]==5 then pal(2,6) end
+end
+
 function _init()
  t=0
  shake=0
@@ -41,6 +87,7 @@ function _init()
 end
 
 function new_run()
+ newsp={}
  banked=0
  oil=10
  hearts=3
@@ -59,7 +106,8 @@ function new_night()
   add(g,{s=0,n=0,gn=0})
  end
  done={}
- found,trail=0,0
+ found=0
+ trail={}
  started=false
  cur=1
  ongate=false
@@ -115,9 +163,9 @@ function say(s)
  msgt=75
 end
 
-function rise(i,c)
+function rise(i,sp)
  local x,y=tilexy(i)
- add(fx,{x=x+2,y=y,t=0,c=c})
+ add(fx,{x=x+2,y=y,t=0,sp=sp})
 end
 
 function dig(i)
@@ -145,8 +193,11 @@ function dig(i)
  else
   sfx(2)
   found+=1
-  trail+=1
-  rise(i,7)
+  c.sp=roll()
+  add(trail,c.sp)
+  rise(i,c.sp)
+  local sp=species[c.sp]
+  say((sp[3]==3 and "rare! " or "")..(dget(c.sp)==0 and "new! " or "").."a "..sp[1].." ghost")
  end
  -- lines opened by the free first dig don't count
  check_lines(first)
@@ -194,7 +245,7 @@ end
 -- choose a kit item
 function pick(k)
  if k=="scout" then
-  if trail<1 then return say("no ghosts in your trail") end
+  if #trail<1 then return say("no ghosts in your trail") end
  elseif kit[k]<1 then
   return say("no "..k.." left")
  end
@@ -228,8 +279,10 @@ function use(k,i)
    c.open=true
    c.flag=false
    c.s=3
-   trail+=2
-   rise(i,14)
+   c.sp=12
+   add(trail,12)
+   add(trail,12)
+   rise(i,12)
    sfx(3)
    say("curse broken! +2 ghosts")
    check_lines()
@@ -239,7 +292,12 @@ function use(k,i)
    say("no curse here")
   end
  else
-  trail-=1
+  -- the most common ghost goes
+  local low=1
+  for k,id in ipairs(trail) do
+   if species[id][3]<species[trail[low]][3] then low=k end
+  end
+  deli(trail,low)
   c.seen=true
   if c.s==2 then c.flag=true end
   sfx(2)
@@ -251,16 +309,23 @@ end
 function end_night(why)
  result=why
  lost=0
- gain=trail
+ gain=#trail
  if why=="curse" then
-  lost=trail
+  lost=#trail
   gain=0
- elseif why=="haunt" then
-  gain=trail*2
-  sfx(3)
+ else
+  if why=="haunt" then
+   gain*=2
+   sfx(3)
+  end
+  -- banked ghosts go in the journal
+  for id in all(trail) do
+   if dget(id)==0 and not has(newsp,id) then add(newsp,id) end
+   dset(id,dget(id)+1)
+  end
  end
  banked+=gain
- trail=0
+ trail={}
  tool=nil
  inkit=false
  msgt=0
@@ -279,6 +344,16 @@ function _update()
 
  if state=="title" then
   if btnp(4) then new_run() end
+  if btnp(5) then
+   jsel=1
+   state="journal"
+  end
+ elseif state=="journal" then
+  if btnp(0) then jsel=max(jsel-1,1) end
+  if btnp(1) then jsel=min(jsel+1,#species) end
+  if btnp(2) then jsel=max(jsel-4,1) end
+  if btnp(3) then jsel=min(jsel+4,#species) end
+  if btnp(4) or btnp(5) then state="title" end
  elseif state=="dig" then
   if ongate then
    if btnp(2) then ongate=false end
@@ -354,6 +429,12 @@ function rank(n)
  return r
 end
 
+function has(t,v)
+ for x in all(t) do
+  if x==v then return true end
+ end
+end
+
 function cprint(s,y,c)
  print(s,64-#s*2,y,c)
 end
@@ -368,13 +449,17 @@ function _draw()
   draw_over()
   return
  end
+ if state=="journal" then
+  draw_journal()
+  return
+ end
  camera(shake>0 and rnd(4)-2 or 0,0)
  draw_hud()
  draw_grid()
  draw_side()
  draw_gate()
  for f in all(fx) do
-  pal(7,f.c)
+  gcol(f.sp)
   spr(17,f.x,f.y-f.t)
   pal()
  end
@@ -392,6 +477,7 @@ function draw_title()
  local b=dget(0)
  if b>0 then cprint("best: "..b.." ghosts",90,6) end
  if t%30<20 then cprint("🅾️ start",104,10) end
+ cprint("❎ journal "..known().."/"..#species,114,13)
 end
 
 function draw_hud()
@@ -422,11 +508,13 @@ function draw_grid()
     local nc=({6,7,10,9,8,8,8,8})[c.n]
     print(c.n,tx+5,ty+2,nc)
    elseif c.s==1 then
+    gcol(c.sp)
     spr(17,tx+2,ty+1+sin(t/40+i/7))
+    pal()
    elseif c.s==2 then
     spr(18,tx+2,ty)
    elseif c.s==3 then
-    pal(7,14)
+    gcol(12)
     spr(17,tx+2,ty+1+sin(t/40+i/7))
     pal()
    end
@@ -460,10 +548,12 @@ function draw_side()
  local x=gx+cols*tw+3
  rectfill(x,12,126,96,2)
  print("trail",x+3,14,14)
- for k=1,min(trail,15) do
+ for k=1,min(#trail,15) do
+  gcol(trail[k])
   spr(6,x+3+(k-1)%5*7,21+(k-1)\5*7+sin(t/30+k/5))
+  pal()
  end
- if trail>15 then print("+"..(trail-15),x+30,14,7) end
+ if #trail>15 then print("+"..(#trail-15),x+30,14,7) end
  for k=1,3 do
   print("♥",x-5+k*8,43,k<=hearts and 8 or 5)
  end
@@ -471,7 +561,7 @@ function draw_side()
   local y=51+(k-1)*11
   local name=it[1]
   local n=kit[name]
-  local ok=name=="scout" and trail>0 or n and n>0
+  local ok=name=="scout" and #trail>0 or n and n>0
   local sel=inkit and ksel==k
   if sel then rectfill(x+1,y-2,125,y+8,9) end
   spr(it[2],x+2,y)
@@ -490,7 +580,7 @@ function draw_gate()
  local col=ongate and 9 or 1
  rectfill(gx,y,gx+w,y+8,col)
  local s="go home"
- if trail>0 then s=s.." +"..trail end
+ if #trail>0 then s=s.." +"..#trail end
  print(s,gx+w/2-#s*2+1,y+2,ongate and 0 or 6)
  if state!="dig" then return end
  if msgt>0 then
@@ -549,5 +639,43 @@ function draw_over()
  cprint(banked.." ghosts befriended",50,7)
  cprint("rank: "..rank(banked),60,10)
  cprint(newbest and "new best!" or "best: "..best,72,newbest and 11 or 6)
+ if #newsp>0 then
+  cprint("new in your journal:",84,14)
+  for k,id in ipairs(newsp) do
+   gcol(id)
+   spr(17,64-#newsp*5+(k-1)*10,92)
+   pal()
+  end
+ end
  if endt>30 and t%30<20 then cprint("🅾️ title",104,7) end
+end
+
+function draw_journal()
+ cls(1)
+ cprint("ghost journal",4,7)
+ cprint(known().."/"..#species.." found",12,13)
+ for id,sp in ipairs(species) do
+  local x=10+(id-1)%4*28
+  local y=24+(id-1)\4*24
+  local n=dget(id)
+  if id==jsel then rect(x-2,y-2,x+19,y+19,10) end
+  rectfill(x,y,x+17,y+17,2)
+  if n>0 then
+   gcol(id)
+  else
+   for c=0,15 do pal(c,0) end
+  end
+  sspr(8,8,8,8,x+1,y+1,16,16)
+  pal()
+ end
+ local sp=species[jsel]
+ local n=dget(jsel)
+ if n>0 then
+  cprint(sp[1],98,sp[2]==5 and 6 or sp[2])
+  cprint(({"common","uncommon","rare","freed by salt"})[sp[3]].." - banked "..n,106,6)
+ else
+  cprint("???",98,5)
+  cprint(sp[3]==4 and "hint: break a curse" or "appears from night "..sp[4],106,13)
+ end
+ cprint("🅾️ back",118,5)
 end

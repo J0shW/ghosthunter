@@ -43,7 +43,7 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 - A run is **5 nights** in a row: the churchyard, the hill, the old crypt, the swamp and the abbey. Each is more haunted: more curses for every ghost, and rarer ghosts.
 - Start with 10 oil, gain +8 each night, and keep whatever is left over.
 - Score = ghosts banked across the run. The best run is saved.
-- **Ghost journal**: every ghost you bank is a species (around 12, from common "sheet" ghosts to rare ones that only appear in later nights). New species are recorded in a journal kept between runs. Filling the journal is the long-term goal, as in, finally, proof that ghosts exist. It's cosier than a savegame that gets wiped.
+- **Ghost journal** (built): 12 species. Commons appear from night 1, uncommons from nights 2–3, rares (bogey, shade, banshee) only on nights 4–5, and the lost soul only by breaking a curse with salt. Only banked ghosts are recorded, so a cursed trail can lose a rare find. Scouting spends the most common ghost in the trail. Press X on the title screen to open the journal. The original plan: every ghost you bank is a species (around 12, from common "sheet" ghosts to rare ones that only appear in later nights). New species are recorded in a journal kept between runs. Filling the journal is the long-term goal, as in, finally, proof that ghosts exist. It's cosier than a savegame that gets wiped.
 
 ## Screen layout (128×128)
 
@@ -54,7 +54,7 @@ Push-your-luck moment: you have 4 ghosts in the trail and 2 oil left, and the ne
 
 ## Build order
 
-Done so far: steps 1 and 2, plus the 5-night run with 3 hearts (each curse costs one), ranks and a saved best score from step 3.
+Done so far: steps 1, 2 and 4, plus the 5-night run with 3 hearts (each curse costs one), ranks and a saved best score from step 3.
 
 1. **Core night**: inverse scoring, chill numbers, oil, trail, curse loss, go home. Playable on the phone link.
 2. **Kit and scouting**: rewards for rows and columns, the three items, ghost scouting.
