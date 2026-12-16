@@ -7,6 +7,9 @@
 cols,rows=6,5
 tw,th=13,17
 gx,gy=3,12
+nights=5
+
+cartdata("j0shw_ghosthunter_1")
 
 function _init()
  t=0
@@ -18,6 +21,7 @@ end
 function new_run()
  banked=0
  oil=10
+ hearts=3
  night=0
  new_night()
 end
@@ -105,6 +109,7 @@ function dig(i)
  else
   sfx(1)
   shake=10
+  hearts-=1
   end_night("curse")
   return
  end
@@ -170,8 +175,34 @@ function _update()
   end
  elseif state=="end" then
   endt+=1
-  if endt>20 and btnp(4) then new_night() end
+  if endt>20 and btnp(4) then
+   if hearts<=0 or night>=nights then
+    end_run()
+   else
+    new_night()
+   end
+  end
+ elseif state=="over" then
+  endt+=1
+  if endt>30 and btnp(4) then state="title" end
  end
+end
+
+function end_run()
+ best=dget(0)
+ newbest=banked>best
+ if newbest then dset(0,banked) best=banked end
+ endt=0
+ state="over"
+end
+
+ranks={{0,"skeptic"},{10,"curious"},{25,"ghost friend"},{40,"medium"},{55,"true believer"}}
+function rank(n)
+ local r=ranks[1][2]
+ for v in all(ranks) do
+  if n>=v[1] then r=v[2] end
+ end
+ return r
 end
 
 function cprint(s,y,c)
@@ -182,6 +213,10 @@ function _draw()
  cls(13)
  if state=="title" then
   draw_title()
+  return
+ end
+ if state=="over" then
+  draw_over()
   return
  end
  camera(shake>0 and rnd(4)-2 or 0,0)
@@ -203,16 +238,18 @@ function draw_title()
  cprint("dig up graves. find ghosts.",64,6)
  cprint("numbers count everything",74,13)
  cprint("spooky: ghosts and curses!",80,13)
- if t%30<20 then cprint("🅾️ start",100,10) end
+ local b=dget(0)
+ if b>0 then cprint("best: "..b.." ghosts",90,6) end
+ if t%30<20 then cprint("🅾️ start",104,10) end
 end
 
 function draw_hud()
  rectfill(0,0,127,9,1)
- print("night "..night,2,2,7)
- spr(20,40,1)
+ print("night "..night.."/"..nights,2,2,7)
+ spr(20,42,1)
  local oc=7
  if oil<=2 and t%20<10 then oc=8 end
- print(oil,50,2,oc)
+ print(oil,51,2,oc)
  spr(6,70,2)
  print(found.."/"..nghost,77,2,7)
  spr(7,102,2)
@@ -255,6 +292,9 @@ function draw_side()
  local x=gx+cols*tw+3
  rectfill(x,12,126,96,2)
  print("trail",x+3,15,14)
+ for k=1,3 do
+  print("♥",x-5+k*8,86,k<=hearts and 8 or 5)
+ end
  for k=1,trail do
   local cx=x+3+(k-1)%5*7
   local cy=23+(k-1)\5*8
@@ -288,7 +328,8 @@ function draw_end()
  local title,col,line
  if result=="curse" then
   title,col="cursed!",8
-  line="your trail scattered: -"..lost
+  line="trail scattered: -"..lost
+  if hearts<=0 then line="your nerve is gone..." end
  elseif result=="haunt" then
   title,col="full haunt!",10
   line="all ghosts found x2: +"..gain
@@ -302,8 +343,24 @@ function draw_end()
  cprint(title,34,col)
  cprint(line,46,7)
  cprint("home: "..banked.." ghosts",58,10)
- cprint("oil "..oil.." +8 next night",68,6)
- if endt>20 and t%30<20 then
-  cprint("🅾️ next night",82,7)
+ if result=="curse" then
+  cprint("-1 ♥   "..hearts.." left",68,8)
+ elseif night<nights then
+  cprint("oil "..oil.." +8 next night",68,6)
  end
+ if endt>20 and t%30<20 then
+  local s="🅾️ next night"
+  if hearts<=0 or night>=nights then s="🅾️ see results" end
+  cprint(s,82,7)
+ end
+end
+
+function draw_over()
+ cls(1)
+ cprint(hearts<=0 and "run over" or "the sun rises",20,hearts<=0 and 8 or 9)
+ spr(17,60,34+sin(t/60)*2)
+ cprint(banked.." ghosts befriended",50,7)
+ cprint("rank: "..rank(banked),60,10)
+ cprint(newbest and "new best!" or "best: "..best,72,newbest and 11 or 6)
+ if endt>30 and t%30<20 then cprint("🅾️ title",104,7) end
 end
