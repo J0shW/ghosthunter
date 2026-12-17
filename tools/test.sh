@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Run the headless logic tests in tests/logic.p8 and print the results.
-# Usage: PICO8=/path/to/pico8 tools/test.sh
+# Run a game's headless logic tests (games/<game>/tests/logic.p8).
+# Usage: PICO8=/path/to/pico8 tools/test.sh <game>
 set -uo pipefail
-cd "$(dirname "$0")/../tests"
+GAME="${1:?usage: tools/test.sh <game>}"
+cd "$(dirname "$0")/../games/$GAME/tests" || exit 1
 PICO8="${PICO8:-pico8}"
 HOME_DIR="$PWD/.home"
 rm -rf "$HOME_DIR"

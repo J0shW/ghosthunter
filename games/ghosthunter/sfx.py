@@ -7,40 +7,12 @@ Waves: 0 triangle, 1 tilted saw, 2 saw, 3 square, 4 pulse, 5 organ,
 6 noise, 7 phaser. Effects: 0 none, 1 slide, 2 vibrato, 3 drop,
 4 fade in, 5 fade out, 6 fast arp, 7 slow arp.
 """
-import pathlib
+import pathlib, sys
 
-CART = pathlib.Path(__file__).resolve().parent.parent / "ghosthunter.p8"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "tools"))
+from p8sfx import p, sfx, seq, write  # noqa: E402
 
-N = {n: i for i, n in enumerate("c c# d d# e f f# g g# a a# b".split())}
-
-
-def p(name):
-    """'a2' -> pitch number."""
-    return N[name[:-1]] + 12 * int(name[-1])
-
-
-def sfx(speed, notes, loop=(0, 0)):
-    notes = list(notes)[:32]
-    notes += [(0, 0, 0, 0)] * (32 - len(notes))
-    head = f"00{speed:02x}{loop[0]:02x}{loop[1]:02x}"
-    return head + "".join(f"{pi:02x}{w:x}{v:x}{e:x}" for pi, w, v, e in notes)
-
-
-def seq(spec, wave, vol, eff=0, hold_eff=None):
-    """'a2:2 c3:2 -:1' -> notes. A note held for several steps repeats its
-    pitch, which PICO-8 plays as one continuous tone."""
-    out = []
-    for tok in spec.split():
-        name, n = tok.split(":")
-        n = int(n)
-        for k in range(n):
-            if name == "-":
-                out.append((0, 0, 0, 0))
-            else:
-                e = eff if k == 0 or hold_eff is None else hold_eff
-                out.append((p(name), wave, vol, e))
-    return out
-
+CART = pathlib.Path(__file__).resolve().parent / "ghosthunter.p8"
 
 S = {}
 # 0 dig: crunchy noise thud
@@ -83,10 +55,6 @@ S[18] = sfx(SPEED, seq(bass_b, 0, 4))
 S[19] = sfx(SPEED, seq(mel_b, 4, 2, 0, 2))
 S[20] = sfx(SPEED, seq(chime_a, 0, 2, 5))
 S[21] = sfx(SPEED, seq(chime_b, 0, 2, 5))
-
-for k, v in S.items():
-    assert len(v) == 168, (k, len(v))
-
 # music patterns: flag (1 loop start, 2 loop back) + 4 channel sfx ids
 # (0x40 = silent). Patterns 0-1: title, full band. 2-3: night, quieter.
 MUSIC = [
@@ -97,26 +65,5 @@ MUSIC = [
 ]
 
 
-def main():
-    lines = CART.read_text().split("\n")
-    sfx_lines = [S.get(k, sfx(16, [])) for k in range(max(S) + 1)]
-
-    def replace(section, new):
-        nonlocal lines
-        if section in lines:
-            a = lines.index(section) + 1
-            b = a
-            while b < len(lines) and not lines[b].startswith("__"):
-                b += 1
-            lines[a:b] = new
-        else:
-            while lines and lines[-1] == "":
-                lines.pop()
-            lines += [section] + new
-    replace("__sfx__", sfx_lines)
-    replace("__music__", MUSIC)
-    CART.write_text("\n".join(lines).rstrip("\n") + "\n")
-
-
 if __name__ == "__main__":
-    main()
+    write(CART, S, MUSIC)

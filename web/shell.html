@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Ghost Hunter</title>
-<meta name="claude:search" content="Ghost Hunter, a PICO-8 minesweeper-style puzzle game in a handheld-console style player. Move a cursor over a grid of graves to find friendly ghosts and avoid curses, using the touch d-pad and O and X buttons or the keyboard. A retro fantasy console game.">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="{{DESCRIPTION}}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#1d1530;--case:#2e2248;--edge:#46356b;--key:#110c1d;--ink:#e9e2ff;--dim:#9b8cc4;--o:#ff77a8;--x:#29adff}
+:root{color-scheme:dark;{{THEME}}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;
  font:16px/1.4 Silkscreen,ui-monospace,monospace;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -52,7 +52,7 @@ h1{margin:6px 0 0;font-size:14px;font-weight:400;color:var(--dim);letter-spacing
    <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
    <button id="start">Tap to play<small>sound on after the tap</small></button>
   </div>
-  <h1>Ghost Hunter</h1>
+  <h1>{{TITLE}}</h1>
  </div>
  <div id="pad">
   <div id="dpad" data-k="dpad"><b class="h"></b><b class="v"></b><i class="u"></i><i class="d"></i><i class="l"></i><i class="r"></i></div>

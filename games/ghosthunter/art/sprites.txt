@@ -1,4 +1,4 @@
-# Ghost Hunter sprite art. tools/build_gfx.py writes these into the
+# Ghost Hunter sprite art. tools/build_gfx.py ghosthunter writes these into the
 # cart's sprite sheet. Each block: "@ name x y" (sheet position),
 # then rows of pixels: 0-9 a-f are PICO-8 colours, "." is transparent.
 # Edit here rather than in the PICO-8 sprite editor: the script

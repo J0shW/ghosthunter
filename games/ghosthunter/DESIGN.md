@@ -67,7 +67,7 @@ Done so far: steps 1, 2, 4 and 5 (art, effects, sound and music), plus the 5-nig
 
 ## Balance
 
-`tools/sim.py` plays thousands of runs with a simple bot (it ignores the kit) and prints score spread, curse and death rates and oil left. Keep its settings in step with `main.lua`.
+`games/ghosthunter/sim.py` plays thousands of runs with a simple bot (it ignores the kit) and prints score spread, curse and death rates and oil left. Keep its settings in step with `main.lua`.
 
 The first version (6 ghosts every night, curses 2 to 6, oil 10 + 8, no frost) simulated badly. No ghost dig could ever be certain. The best strategy averaged about 3 ghosts a run. Most runs lost all hearts before the rare ghosts on nights 4–5. Runs ended with 12–34 unused oil, and full haunts almost never happened.
 

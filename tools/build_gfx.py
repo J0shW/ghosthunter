@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Write art/sprites.txt into the cart's __gfx__ section.
+"""Write a game's art/sprites.txt into its cart's __gfx__ section.
 
-Usage: tools/build_gfx.py [--preview out.png]
+Usage: tools/build_gfx.py <game> [--preview out.png]
 """
 import sys, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CART = ROOT / "ghosthunter.p8"
-ART = ROOT / "art" / "sprites.txt"
+GAME = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else sys.exit(__doc__)
+CART = ROOT / "games" / GAME / f"{GAME}.p8"
+ART = ROOT / "games" / GAME / "art" / "sprites.txt"
 PAL = ["000000", "1d2b53", "7e2553", "008751", "ab5236", "5f574f", "c2c3c7", "fff1e8",
        "ff004d", "ffa300", "ffec27", "00e436", "29adff", "83769c", "ff77a8", "ffccaa"]
 

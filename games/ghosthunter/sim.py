@@ -9,7 +9,7 @@ proven-empty graves for information, gambles on proven-spooky graves,
 guesses when stuck, and goes home once its trail is worth `stop` or
 more. It ignores the kit, so people should do a bit better.
 
-Usage: tools/sim.py [runs]
+Usage: games/ghosthunter/sim.py [runs]
 """
 import random, statistics as st, sys
 
