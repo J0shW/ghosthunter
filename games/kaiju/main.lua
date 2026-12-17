@@ -11,9 +11,9 @@ run_len=600 -- seconds
 
 -- foe kinds: 1 soldier 2 tank 3 heli
 kd={
- {hp=2,sp=.32,r=2,xp=1,rng=34,cool=130},
- {hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1,hs=3},
- {hp=9,sp=.55,r=4,xp=4,rng=44,cool=160,big=1,hs=3,air=true},
+ {hp=2,sp=.32,r=2,xp=1,rng=34,cool=200},
+ {hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1},
+ {hp=9,sp=.55,r=4,xp=4,rng=44,cool=170,big=1,air=true},
 }
 
 -- upgrades: id, name, hint, icon
@@ -133,7 +133,7 @@ function hitb(b,dmg)
  if b.hp<=0 then
   b.fall=0 flat+=1
   add(falling,b)
-  sfx(3) shake(.6) stop(3)
+  sfx(3) shake(.6)
  end
 end
 
@@ -305,7 +305,6 @@ function upd_player()
 end
 
 function shake(v) shk=max(shk,v) end
-function stop(v) hs=max(hs,v) end
 function act() return btnp(4) or btnp(5) end
 function white() for c=1,15 do pal(c,7) end end
 
@@ -338,7 +337,7 @@ end
 
 function hurt_player(d)
  if (inv>0) return
- hp-=d inv=50
+ hp-=d inv=60
  shake(.7) flash,fcol=3,8
  sfx(8)
  if hp<=0 then
@@ -585,7 +584,7 @@ function upd_foes()
   f.aim=f.k==2 and f.cd<36
   if f.cd<=0 then
    f.cd=d.cool*(.8+rnd(.4))
-   if (dd<d.rng+30) fire(f)
+   if (dd<d.rng+20 and #shots<24) fire(f)
   end
   -- underfoot
   local near=6+W.growth+d.r
@@ -608,7 +607,7 @@ function fire(f)
  local ox,oy=f.x,f.y-(air and 9 or 2)
  local nx,ny=norm(px-ox,py-6-oy)
  if f.k==1 then
-  shot(ox+nx*3,oy+ny*3,nx*1.15,ny*1.15,1,1,10)
+  shot(ox+nx*3,oy+ny*3,nx*.9,ny*.9,1,1,10)
   part(ox+nx*4,oy+ny*4,0,0,3,2,1)
   if (rnd()<.4) sfx(9)
  elseif f.k==2 then
@@ -642,7 +641,6 @@ function kill(f)
  kills+=1
  local d=f.d
  boom(f.x,f.y-(d.air and 8 or 0),d.big or 0)
- if (d.hs) stop(d.hs)
  drop(f.x,f.y,d.xp)
 end
 
@@ -650,7 +648,7 @@ function upd_shots()
  for s in all(shots) do
   s.x+=s.vx s.y+=s.vy s.l-=1
   if (s.tr and s.l%3==0) part(s.x,s.y,0,0,12,4,1)
-  local hit=dist(s.x-px,s.y-py+7)<6+W.growth+s.r
+  local hit=dist(s.x-px,s.y-py+7)<5+W.growth+s.r
   if hit or s.l<=0 then
    if (hit) hurt_player(s.d)
    if (s.ex) boom(s.x,s.y,0)
@@ -1082,9 +1080,8 @@ function draw_up()
 end
 
 function draw_end()
- fillp(▒)
- rectfill(0,0,127,127,0)
- fillp()
+ rectfill(4,10,123,125,0)
+ rect(4,10,123,125,state=="win" and 9 or 2)
  local s=secs
  if state=="win" then
   cprint("\^w\^tthe army",14,10,4)
@@ -1102,11 +1099,11 @@ function draw_end()
  }
  for n=1,#rows do
   local r,y=rows[n],56+n*10
-  print(r[1],14,y,13)
+  print(r[1],14,y,6)
   local v=tostr(r[2])
   print(v,114-#v*4,y,7)
  end
- print("best "..fmt(dget(0)),14,108,5)
+ print("best "..fmt(dget(0)),14,108,13)
  if (tt>endt+60) cprint("🅾️ go again",118,tt%30<20 and 10 or 9)
 end
 

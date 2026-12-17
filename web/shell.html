@@ -73,16 +73,23 @@ var Module={canvas:document.getElementById('canvas')};
 
  function dirBits(x,y){
   const r=dpad.getBoundingClientRect(),dx=x-(r.left+r.width/2),dy=y-(r.top+r.height/2);
-  if(Math.hypot(dx,dy)<14)return 0;
+  if(Math.hypot(dx,dy)<8)return 0;
   const a=Math.atan2(dy,dx)*180/Math.PI;let b=0; // 8-way, 45 degree sectors
   if(a>-67.5&&a<67.5)b|=2; if(a>112.5||a<-112.5)b|=1;
   if(a>22.5&&a<157.5)b|=8; if(a<-22.5&&a>-157.5)b|=4;
   return b;
  }
- function hit(x,y){
-  const el=document.elementFromPoint(x,y),k=el&&el.closest('[data-k]');
-  if(!k)return 0;const n=k.dataset.k;
-  return n==='dpad'?dirBits(x,y):bits[n];
+ // which control a touch started on; a d-pad touch keeps steering
+ // however far the thumb drifts, so it never drops out by accident
+ const kind=new Map();
+ function hit(id,x,y){
+  let n=kind.get(id);
+  if(n!=='dpad'){
+   const el=document.elementFromPoint(x,y),k=el&&el.closest('[data-k]');
+   n=k?k.dataset.k:null;
+   if(!kind.has(id))kind.set(id,n);
+  }
+  return n==='dpad'?dirBits(x,y):n?bits[n]:0;
  }
  function sync(){
   let b=0;for(const v of ptrs.values())b|=v;
@@ -92,10 +99,10 @@ var Module={canvas:document.getElementById('canvas')};
   menu.classList.toggle('on',!!(b&0x40));
  }
  const pad=document.getElementById('pad');
- pad.addEventListener('pointerdown',e=>{e.preventDefault();pad.setPointerCapture?.(e.pointerId);ptrs.set(e.pointerId,hit(e.clientX,e.clientY));sync();
+ pad.addEventListener('pointerdown',e=>{e.preventDefault();pad.setPointerCapture?.(e.pointerId);kind.delete(e.pointerId);ptrs.set(e.pointerId,hit(e.pointerId,e.clientX,e.clientY));sync();
   if(navigator.vibrate)try{navigator.vibrate(8)}catch(_){}});
- pad.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,hit(e.clientX,e.clientY));sync()});
- for(const t of['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(t,e=>{ptrs.delete(e.pointerId);sync()});
+ pad.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,hit(e.pointerId,e.clientX,e.clientY));sync()});
+ for(const t of['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(t,e=>{ptrs.delete(e.pointerId);kind.delete(e.pointerId);sync()});
  document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 
  function audio(){

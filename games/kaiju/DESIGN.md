@@ -45,8 +45,8 @@ At 10:00 the army retreats and the city is yours.
 
 ## Feel checklist
 
-- Hit-stop: a few frozen frames on big kills, collapses and roars. Never when
-  the kaiju is hurt: losing control then feels like a glitch.
+- Hit-stop: a few frozen frames only on the roar, which you trigger. Never
+  on hits, kills or collapses: losing control feels like a glitch.
 - Trauma shake that decays: footsteps a nudge, collapses a jolt, roar a quake.
 - Hit flash: foes flash white; the kaiju blinks while invulnerable.
 - Knockback on every hit; tanks and gunships resist it.
