@@ -11,7 +11,7 @@ run_len=600 -- seconds
 
 -- foe kinds: 1 soldier 2 tank 3 heli
 kd={}
-for k in all(split("hp=2,sp=.32,r=2,xp=1,rng=34,cool=200|hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1|hp=9,sp=.55,r=4,xp=4,rng=44,cool=170,big=1,air=1","|")) do
+for k in all(split("hp=2,sp=.32,r=2,xp=1,rng=34,cool=200|hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1|hp=9,sp=.55,r=4,xp=4,rng=44,cool=170,big=1,air=1|hp=14,sp=.4,r=4,xp=0,rng=64,cool=200,big=1,air=1","|")) do
  local t={}
  for kv in all(split(k)) do
   local a,b=unpack(split(kv,"="))
@@ -178,7 +178,7 @@ end
 -- a run ------------------------
 
 function new_run()
- city,foes,shots,gems,pt,fxs,jets,falling={},{},{},{},{},{},{},{}
+ city,foes,shots,gems,pt,fxs,jets,falling,boss={},{},{},{},{},{},{},{}
  seed=flr(rnd(999))
  px,py,pvx,pvy,pfx,pfy,face,hp,mhp,inv=road/2,road/2,0,0,1,0,1,20,20,0
  lv,xp,nxt,step,roart,ppose,ppt=1,0,5,0,0,0,0
@@ -232,6 +232,10 @@ function upd_play()
  if d<defc then
   defc,banner=d,150
   sfx(14)
+  -- a boss: a giant of the unit
+  -- the last defcon brought in
+  local x,y=offscreen()
+  boss=addfoe(5-d,x,y,true)
  end
  if secs>=run_len then
   state,endt="win",tt
@@ -384,14 +388,12 @@ end
 
 -- attacks ----------------------
 
-function cdm() return 1-W.rage*.08 end
-function area() return 1+W.growth*.1 end
 
 function upd_weapons()
  for k in all(weapons) do
   if W[k]>0 then
    wt[k]-=1
-   if (wt[k]<=0) wt[k]=fire_w(k,W[k])*cdm()
+   if (wt[k]<=0) wt[k]=fire_w(k,W[k])*(1-W.rage*.08)
   end
  end
  for e in all(fxs) do
@@ -413,7 +415,7 @@ function nearest(x,y,r)
 end
 
 function fire_w(k,l)
- local a=area()
+ local a=1+W.growth*.1
  if k=="claw" then
   local f,dx,dy=nearest(px,py-5,40*a)
   if (not f) dx,dy=pfx,pfy
@@ -425,7 +427,7 @@ function fire_w(k,l)
   for f in all(foes) do
    local ex,ey=f.x-ox,f.y-oy
    local d=dist(ex,ey)
-   if (d<r+f.d.r and ex*dx+ey*dy>-.25*d) hurt_foe(f,dmg,dx*2,dy*2)
+   if (d<r+f.r and ex*dx+ey*dy>-.25*d) hurt_foe(f,dmg,dx*2,dy*2)
   end
   nearb(ox+dx*r*.6,oy+dy*r*.6,r*.5,function(b) hitb(b,dmg,ox,oy) end)
   sfx(0)
@@ -510,7 +512,7 @@ function breath_u(e)
   for f in all(foes) do
    local ex,ey=f.x-ox,f.y-(f.d.air and oy or oy+6)
    local tp=ex*e.dx+ey*e.dy
-   if (tp>0 and tp<e.len and abs(ex*e.dy-ey*e.dx)<6+f.d.r) hurt_foe(f,e.dmg,e.dx*.6,e.dy*.6)
+   if (tp>0 and tp<e.len and abs(ex*e.dy-ey*e.dx)<6+f.r) hurt_foe(f,e.dmg,e.dx*.6,e.dy*.6)
   end
   for s=8,e.len,8 do
    nearb(ox+e.dx*s,oy+6+e.dy*s,3,function(b) hitb(b,e.dmg,ox,oy) end)
@@ -544,9 +546,12 @@ function offscreen()
  return x,y
 end
 
-function addfoe(k,x,y)
- add(foes,{k=k,d=kd[k],x=x,y=y,hp=kd[k].hp*(1+secs/400),kx=0,ky=0,fl=0,
-  cd=60+rnd(80),ani=rnd(20),face=1,ax=1,ay=0,dir=rnd({-1,1}),stun=0})
+function addfoe(k,x,y,big)
+ local s=big and (k==1 and 3 or 2) or 1
+ local f=add(foes,{k=k,d=kd[k],x=x,y=y,hp=(big and 30*k+20 or kd[k].hp)*(1+secs/400),kx=0,ky=0,fl=0,
+  cd=60+rnd(80),ani=rnd(20),face=1,ax=1,ay=0,dir=rnd({-1,1}),stun=0,boss=big,s=s,r=kd[k].r*s})
+ f.mhp=f.hp
+ return f
 end
 
 function spawn()
@@ -591,19 +596,19 @@ function upd_foes()
   f.ax+=(nx-f.ax)*.1 f.ay+=(ny-f.ay)*.1
   f.x+=f.kx f.y+=f.ky
   f.kx*=.8 f.ky*=.8
-  if (not d.air) push_out(f,d.r)
+  if (not d.air) push_out(f,f.r)
   if (f.fl>0) f.fl-=1
   -- shoot
   if (f.stun<=0) f.cd-=1
   f.aim=f.k==2 and f.cd<36
   if f.cd<=0 then
-   f.cd=d.cool*(.8+rnd(.4))
+   f.cd=d.cool*(.8+rnd(.4))/f.s
    if (dd<d.rng+20 and #shots<24) fire(f)
   end
   -- underfoot
-  local near=6+W.growth+d.r
+  local near=6+W.growth+f.r
   if not d.air and dd<near then
-   if f.k==1 then
+   if f.k==1 and not f.boss then
     f.hp=0
     sfx(16)
     kill(f)
@@ -612,7 +617,7 @@ function upd_foes()
     if (gt%20==0) hurt_foe(f,1)
    end
   end
-  if (dd>210) del(foes,f)
+  if (dd>210 and not f.boss) del(foes,f)
  end
 end
 
@@ -627,8 +632,13 @@ function fire(f)
  elseif f.k==2 then
   shot(ox+nx*6,oy+ny*6,nx*.85,ny*.85,3,2,8,true)
   part(ox+nx*6,oy+ny*6,0,0,4,2,3)
-  for n=1,3 do dust(ox+nx*6,oy+ny*6,1) end
+  dust(ox+nx*6,oy+ny*6,2)
   sfx(10)
+ elseif f.k==4 then
+  for n=1,7 do
+   bomb(f.x+nx*n*16,f.y+ny*n*16,-n*4)
+  end
+  sfx(18)
  else
   for n=-1,1,2 do
    local a=atan2(nx,ny)+n*.03
@@ -640,7 +650,7 @@ end
 
 function hurt_foe(f,dmg,kx,ky)
  f.hp-=dmg f.fl=4
- local k=f.d.big and .3 or 1
+ local k=(f.d.big or f.boss) and .3 or 1
  f.kx+=(kx or 0)*k f.ky+=(ky or 0)*k
  part(f.x,f.y-2,rnd(2)-1,-rnd(1),8,0,0,0,.1)
  if f.hp<=0 then
@@ -654,8 +664,12 @@ function kill(f)
  if (not del(foes,f)) return
  kills+=1
  local d=f.d
- boom(f.x,f.y-(d.air and 8 or 0),d.big or 0)
- drop(f.x,f.y,d.xp)
+ boom(f.x,f.y-(d.air and 8 or 0),f.boss and 2 or d.big or 0)
+ drop(f.x,f.y,f.boss and 30 or d.xp)
+ if f.boss then
+  if (f==boss) boss=nil
+  heal(5) shake(1)
+ end
 end
 
 function upd_shots()
@@ -707,28 +721,27 @@ function blast_fx(e)
  if (not e.pl) circfill(x-1,y-h-1,2,13)
 end
 
+function bomb(x,y,t)
+ add(fxs,{t=t,d=12,x0=x,y0=y-24,x=x,y=y,r=14,dmg=8,pl=true,u=blast_u,dr=blast_fx})
+end
+
 function upd_jets()
  if defc<=2 then
   jt-=1
   if jt<=0 then
    jt=max(360,900-secs)
-   local hz=rnd()<.5
-   local dx,dy=0,0
-   if hz then dx=rnd({-1,1}) else dy=rnd({-1,1}) end
-   add(jets,{x=px-dx*130,y=py-dy*130-(hz and 6 or 0),cx=px,cy=py,dx=dx,dy=dy,t=-80,hz=hz,n=0})
+   local dx,dy=rnd({-1,1}),0
+   if (rnd()<.5) dx,dy=0,dx
+   add(jets,{x=px-dx*130,y=py-dy*130,cx=px,cy=py,dx=dx,dy=dy,t=-80,hz=dx!=0,n=0})
    sfx(18)
   end
  end
  for j in all(jets) do
   j.t+=1
-  if j.t==0 then sfx(19) end
+  if (j.t==0) sfx(19)
   if j.t>0 then
-   j.x+=j.dx*4 j.y+=j.dy*4
-   j.n+=4
-   if j.n%12==0 and abs(j.x-j.cx)+abs(j.y-j.cy)<70 then
-    local y=j.y+(j.hz and 6 or 0)
-    add(fxs,{t=0,d=12,x0=j.x,y0=y-24,x=j.x,y=y,r=14,dmg=8,pl=true,u=blast_u,dr=blast_fx})
-   end
+   j.x+=j.dx*4 j.y+=j.dy*4 j.n+=4
+   if (j.n%12==0 and abs(j.x-j.cx)+abs(j.y-j.cy)<70) bomb(j.x,j.y,0)
    if (j.n>260) del(jets,j)
   end
  end
@@ -915,6 +928,11 @@ function _draw()
  end
  draw_jets()
  draw_fx()
+ -- point to a boss off screen
+ if boss then
+  local bx,by=mid(cx+3,boss.x,cx+124),mid(cy+12,boss.y,cy+108)
+  if (bx!=boss.x or by!=boss.y) circfill(bx,by,2,tt%10<5 and 8 or 7)
+ end
  camera()
  if flash>0 then
   fillp(▒)
@@ -969,10 +987,7 @@ function draw_b(b)
  local r,bt=x+b.w-1,y+b.h-1
  if b.dead then
   rectfill(x,y,r,bt,5)
-  for n=0,b.w*b.h\40 do
-   local rx,ry=x+(n*7+b.i*3)%(b.w-2),y+(n*5+b.j*11)%(b.h-2)
-   rectfill(rx,ry,rx+2,ry+1,n%3==0 and s[1] or 13)
-  end
+  pset(x+2,y+2,13) pset(r-2,bt-2,s[1])
   return
  end
  if b.fall then
@@ -1013,27 +1028,35 @@ function draw_kaiju()
  pal()
 end
 
+-- sprite n drawn at scale z from
+-- its top-left corner x,y
+function zspr(n,x,y,z,fx,fy)
+ sspr(n%16*8,n\16*8,8,8,x-4*z,y,8*z,8*z,fx,fy)
+end
+
 function draw_foe(f)
- local x,y=flr(f.x),flr(f.y)
- if f.fl>0 then
-  white()
- end
+ local x,y,z=flr(f.x),flr(f.y),f.s
+ -- bosses are red giants
+ if (f.boss) pal({[3]=2,[11]=8,[5]=2,[6]=9,[13]=4,[15]=14})
+ if (f.fl>0) white()
  if f.k==1 then
-  spr(8+f.ani\10%2,x-4,y-6,1,1,f.face<0)
+  zspr(8+f.ani\10%2,x,y-6*z,z,f.face<0)
  elseif f.k==2 then
-  spr(f.hz and 10 or 11,x-4,y-4)
-  circfill(x,y,2,3)
-  line(x,y,x+f.ax*6,y+f.ay*6,f.aim and tt%6<3 and 8 or 11)
+  zspr(f.hz and 10 or 11,x,y-4*z,z)
+  circfill(x,y,2*z,3)
+  line(x,y,x+f.ax*6*z,y+f.ay*6*z,f.aim and tt%6<3 and 8 or 11)
  else
   fillp(░)
-  circfill(x,y,7,13)
+  circfill(x,y,7*z,13)
   fillp()
-  ovalfill(x-3,y-1,x+3,y+1,0)
-  spr(12,x-4,y-13,1,1,f.face<0)
-  local a=tt*.09
-  local c,s=cos(a)*6,sin(a)*6
-  line(x-c,y-11-s/3,x+c,y-11+s/3,6)
-  line(x+s,y-11-c/3,x-s,y-11+c/3,13)
+  ovalfill(x-3*z,y-1,x+3*z,y+1,0)
+  zspr(f.k==4 and 13 or 12,x,y-13*z,z,f.face<0)
+  if f.k==3 then
+   local a=tt*.09
+   local c,s=cos(a)*6*z,sin(a)*6*z
+   line(x-c,y-11*z-s/3,x+c,y-11*z+s/3,6)
+   line(x+s,y-11*z-c/3,x-s,y-11*z+c/3,13)
+  end
  end
  pal()
 end
@@ -1070,6 +1093,11 @@ function draw_hud()
  else
   rectfill(2,121,32,124,0)
   rectfill(2,121,2+flr(30*(1-roart/600)),124,4)
+ end
+ if boss then
+  rectfill(30,112,97,116,0)
+  rectfill(31,113,31+flr(65*boss.hp/boss.mhp),115,8)
+  pout("boss",57,106,8)
  end
  if banner>0 and banner%30>8 then
   cprint("\^w\^tdefcon "..defc,52,8,0)
@@ -1121,16 +1149,11 @@ end
 function draw_title()
  cls(0)
  -- moon and skyline
- circfill(100,26,12,7)
- circfill(96,23,11,0)
  srand(4)
  for n=0,12 do
   local w,h=6+rnd(10),14+rnd(30)
   local x=n*11-4
   rectfill(x,112-h,x+w,127,1)
-  for wy=114-h,110,4 do
-   pset(x+2+rnd(w-3),wy,rnd({10,9,12}))
-  end
  end
  srand(t())
  -- the kaiju stomps

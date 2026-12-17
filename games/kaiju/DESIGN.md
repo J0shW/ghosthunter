@@ -33,6 +33,19 @@ game is feel: every hit, crash and pickup should land.
 | 2 | 6:00 | + jets: a flashing lane warns of a bombing run |
 | 1 | 8:00 | everything, faster |
 
+Each new DEFCON also sends a **boss**: a red giant of the unit the previous
+DEFCON brought in, with a health bar, and a flashing marker at the screen edge
+while it is off screen. Bosses can't be crushed underfoot, shrug off most
+knockback, fire twice as often, and drop a big pile of isotopes plus a small
+heal.
+
+| Time | Boss |
+|---|---|
+| 2:00 | giant soldier |
+| 4:00 | giant tank |
+| 6:00 | giant gunship |
+| 8:00 | bomber: circles wide and drops a line of bombs across you |
+
 At 10:00 the army retreats and the city is yours.
 
 ## Upgrades (each to level 5)
@@ -72,11 +85,12 @@ At 10:00 the army retreats and the city is yours.
   long distances use an approximation (`dist`).
 - Test hooks: GPIO pin 0 shows CPU and counts; pin 1 jumps the clock ahead by
   ten seconds per unit (the phone page leaves both at zero).
-- Tokens are tight (limit 8192): check with `tools/tokens.py kaiju`.
+- Tokens are nearly full (about 15 of 8192 left): `tools/tokens.py kaiju`
+  estimates a little high. Any new feature needs cuts first.
 
 ## Next ideas
 
-- A boss at 10:00: a giant mech instead of a quiet retreat.
+- A final boss at 10:00: a giant mech instead of a quiet retreat.
 - Evolutions: two maxed upgrades combine (e.g. stomp + growth = quake).
 - More units: jeeps that ram, artillery from off-screen, a navy at the coast.
 - Snacks in buildings (heal), and a score for destruction.

@@ -69,3 +69,19 @@ shot(8,80,1,0,1,1,10)
 shot(8,82,1,0,2,1,9,false,true)
 for n=1,4 do upd_shots() end
 ck("buildings stop ground fire",#shots==1 and shots[1].tr and hp==20)
+-- bosses: a giant of the last unit type arrives with each defcon
+new_run() foes={} secs=119 gt=59 upd_play()
+local bs
+for f in all(foes) do if f.boss then bs=f end end
+ck("a giant soldier arrives at defcon 4",bs and bs.k==1 and bs.s==3 and boss==bs)
+px,py=bs.x,bs.y upd_foes()
+ck("a boss soldier is not crushed underfoot",bs.hp>0 and #foes>0)
+hurt_foe(bs,999)
+ck("killing a boss clears it and drops a pile",boss==nil and #gems>=10)
+for d=3,1,-1 do
+ foes={} secs=(5-d)*120-1 gt=59 upd_play()
+ ck("defcon "..d.." boss is kind "..(5-d),boss and boss.k==5-d)
+end
+-- the bomber drops a line of bombs toward the kaiju
+fxs={} fire(boss)
+ck("the bomber drops a line of bombs",#fxs==7 and fxs[1].pl)
