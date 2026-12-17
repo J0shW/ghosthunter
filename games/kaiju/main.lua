@@ -339,7 +339,7 @@ end
 function hurt_player(d)
  if (inv>0) return
  hp-=d inv=50
- shake(.7) stop(5) flash,fcol=3,8
+ shake(.7) flash,fcol=3,8
  sfx(8)
  if hp<=0 then
   hp=0
