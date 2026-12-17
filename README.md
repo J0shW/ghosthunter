@@ -5,6 +5,7 @@ A home for several small PICO-8 games, each built to be played on a phone.
 | Game | What it is |
 |---|---|
 | [Ghost Hunter](games/ghosthunter) | Push-your-luck "inverse minesweeper": dig up ghosts, dodge curses, survive five nights. |
+| [Kaiju Survivors](games/kaiju) | Arena survival: you are a kaiju rampaging through a city while the army escalates. |
 
 ## Layout
 
@@ -26,6 +27,7 @@ build/             export output (not committed)
 Set `PICO8` to the path of a PICO-8 binary first.
 
 - `tools/export.sh <game>` exports to `build/<game>/index.html` plus the game's JS: a page with touch controls, made for phones.
-- `tools/test.sh <game>` runs the game's headless tests.
+- `tools/test.sh <game>` runs the game's headless tests. Test carts can include `.home/logic.lua`, the game minus its drawing code, to stay under the token limit.
+- `python3 tools/tokens.py <game>` estimates the game's token count (limit 8192).
 - `python3 tools/build_gfx.py <game> [--preview out.png]` writes `art/sprites.txt` into the cart's sprite sheet.
 - `python3 games/<game>/sfx.py` writes the game's sound and music, using `tools/p8sfx.py`.

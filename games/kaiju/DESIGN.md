@@ -1,0 +1,74 @@
+# Kaiju Survivors
+
+You are the monster. The army is coming. Survive ten minutes.
+
+An arena survival game for PICO-8, played on a phone. You only steer: attacks
+fire on their own, so one thumb on the d-pad is enough. The point of this
+game is feel: every hit, crash and pickup should land.
+
+## The loop
+
+- **Move** through an endless night city. The kaiju is heavy but responsive:
+  it eases up to speed and slows to a crawl while crashing *through*
+  buildings, which crumble as you push.
+- **Wreck** buildings and units. Both drop glowing isotopes, which you pull in
+  from a short range.
+- **Level up** from isotopes: the game pauses and offers three upgrades.
+- **Roar** (🅾️ or ❎) every ten seconds: stuns and throws back everything
+  nearby, and wipes out incoming fire. Your one panic button.
+- **Survive** while the army escalates every two minutes:
+
+| DEFCON | Time | Threat |
+|---|---|---|
+| 5 | 0:00 | soldiers |
+| 4 | 2:00 | + tanks: slow, tough, telegraph a heavy shell |
+| 3 | 4:00 | + gunships: circle you, fire missile pairs, fly over buildings |
+| 2 | 6:00 | + jets: a flashing lane warns of a bombing run |
+| 1 | 8:00 | everything, faster |
+
+At 10:00 the army retreats and the city is yours.
+
+## Upgrades (each to level 5)
+
+| | Upgrade | What it does |
+|---|---|---|
+| Attack | Claw swipe | starting attack: slashes an arc toward the nearest foe |
+| Attack | Stomp | expanding shockwave; hits ground units only |
+| Attack | Fire breath | a beam that tracks foes; hits air units and buildings |
+| Attack | Boulder toss | lobs rubble at a random foe; splash damage |
+| Body | Thick hide | +5 max HP and heals |
+| Body | Regenerate | slowly heal |
+| Body | Long stride | move faster |
+| Body | Appetite | pull isotopes from further away |
+| Body | Rage | attacks come more often |
+| Body | Growth | bigger body and bigger attacks; crush more underfoot |
+
+## Feel checklist
+
+- Hit-stop: a few frozen frames on big kills, collapses, roars and getting hurt.
+- Trauma shake that decays: footsteps a nudge, collapses a jolt, roar a quake.
+- Hit flash: foes flash white; the kaiju blinks while invulnerable.
+- Knockback on every hit; tanks and gunships resist it.
+- Soldiers underfoot are crushed with a pop.
+- Buildings shake when hit, sink when they fall, leave rubble and dust.
+- Camera leads in the direction you walk.
+- Isotope pickups chain into a rising scale.
+- Threats are telegraphed: tank barrels flash red, jet lanes flash first.
+
+## Tech notes
+
+- 60fps (`_update60`). The city is a grid of 32px blocks with 8px roads; each
+  block's building comes from a hash of its position, so it is the same when
+  you return. Far blocks are dropped from memory.
+- PICO-8 numbers stop at 32767, so time is counted in seconds (`secs`), and
+  long distances use an approximation (`dist`).
+- Test hooks: GPIO pin 0 shows CPU and counts; pin 1 jumps the clock ahead by
+  ten seconds per unit (the phone page leaves both at zero).
+- Tokens are tight (limit 8192): check with `tools/tokens.py kaiju`.
+
+## Next ideas
+
+- A boss at 10:00: a giant mech instead of a quiet retreat.
+- Evolutions: two maxed upgrades combine (e.g. stomp + growth = quake).
+- More units: jeeps that ram, artillery from off-screen, a navy at the coast.
+- Snacks in buildings (heal), and a score for destruction.
