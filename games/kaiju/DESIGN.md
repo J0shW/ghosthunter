@@ -13,6 +13,13 @@ game is feel: every hit, crash and pickup should land.
   buildings, which crumble as you push.
 - **Wreck** buildings and units. Both drop glowing isotopes, which you pull in
   from a short range.
+- **Topple** buildings: they fall away from whatever knocked them down (your
+  body, claws, breath, a tank shell). A fallen building lies across the street,
+  crushes ground units where it lands, and knocks over the next building it
+  hits, so tall towers can set off dominoes.
+- **Use cover**: standing buildings stop soldiers' bullets and tank shells
+  (shells chip them). Gunship missiles fly over, so cover never makes you
+  safe from the air.
 - **Level up** from isotopes: the game pauses and offers three upgrades.
 - **Roar** (🅾️ or ❎) every ten seconds: stuns and throws back everything
   nearby, and wipes out incoming fire. Your one panic button.

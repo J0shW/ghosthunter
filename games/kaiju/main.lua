@@ -10,15 +10,19 @@ schemes={{13,6,5,10},{4,9,2,9},{6,7,13,12},{3,11,5,10},{2,14,1,14}}
 run_len=600 -- seconds
 
 -- foe kinds: 1 soldier 2 tank 3 heli
-kd={
- {hp=2,sp=.32,r=2,xp=1,rng=34,cool=200},
- {hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1},
- {hp=9,sp=.55,r=4,xp=4,rng=44,cool=170,big=1,air=true},
-}
+kd={}
+for k in all(split("hp=2,sp=.32,r=2,xp=1,rng=34,cool=200|hp=14,sp=.17,r=4,xp=5,rng=50,cool=180,big=1|hp=9,sp=.55,r=4,xp=4,rng=44,cool=170,big=1,air=1","|")) do
+ local t={}
+ for kv in all(split(k)) do
+  local a,b=unpack(split(kv,"="))
+  t[a]=b
+ end
+ add(kd,t)
+end
 
 -- upgrades: id, name, hint, icon
 ups={}
-for u in all(split("claw/claw swipe/slash foes in front/32|stomp/stomp/shockwave hits the ground/33|breath/fire breath/burn a line of foes/34|boulder/boulder toss/hurl rubble at foes/35|hide/thick hide/+5 max hp and heal/36|regen/regenerate/slowly heal/37|stride/long stride/move faster/38|magnet/appetite/pull isotopes from afar/39|rage/rage/attack more often/40|growth/growth/bigger body, bigger hits/41","|")) do
+for u in all(split("claw/claw swipe/slash foes in front/32|stomp/stomp/ground shockwave/33|breath/fire breath/burn a line of foes/34|boulder/boulder toss/hurl rubble at foes/35|hide/thick hide/+5 max hp and heal/36|regen/regenerate/slowly heal/37|stride/long stride/move faster/38|magnet/appetite/longer pickup reach/39|rage/rage/attack more often/40|growth/growth/bigger body and hits/41","|")) do
  add(ups,split(u,"/"))
 end
 weapons={"claw","stomp","breath","boulder"}
@@ -64,6 +68,12 @@ end
 
 function shot(x,y,vx,vy,d,r,c,ex,tr)
  add(shots,{x=x,y=y,vx=vx,vy=vy,d=d,r=r,l=170,c=c,ex=ex,tr=tr})
+end
+
+-- pick a colour along a ramp of
+-- hex digits by f (0 to 1)
+function ramp(f,s)
+ return tonum("0x"..sub(s,ceil(f*#s),ceil(f*#s)))
 end
 
 function fmt(s)
@@ -124,13 +134,18 @@ function nearb(x,y,r,fn)
  end
 end
 
-function hitb(b,dmg)
+-- sx,sy: where the blow came from.
+-- a building falls away from it.
+function hitb(b,dmg,sx,sy)
  if (not solid(b)) return
  b.hp-=dmg b.shk=6
  for n=1,2 do
   part(b.x+rnd(b.w),b.y-b.ht+rnd(b.h),rnd(2)-1,-rnd(1.5),20,5,0,rnd({5,6,13,schemes[b.c][1]}),.12)
  end
  if b.hp<=0 then
+  local dx,dy=b.x+b.w/2-sx,b.y+b.h/2-sy
+  b.fx,b.fy=0,sgn(dy)
+  if (abs(dx)>abs(dy)) b.fx,b.fy=sgn(dx),0
   b.fall=0 flat+=1
   add(falling,b)
   sfx(3) shake(.6)
@@ -140,16 +155,15 @@ end
 -- push a ground foe out of the
 -- building in its block
 function push_out(f,r)
- local b=bld(flr(f.x/b_sz),flr(f.y/b_sz))
+ local b=bld(f.x\b_sz,f.y\b_sz)
  if (not solid(b)) return
- local l,rr=f.x-(b.x-r),b.x+b.w+r-f.x
- local t,bt=f.y-(b.y-r),b.y+b.h+r-f.y
- if l>0 and rr>0 and t>0 and bt>0 then
-  local m=min(min(l,rr),min(t,bt))
-  if m==l then f.x-=l
-  elseif m==rr then f.x+=rr
-  elseif m==t then f.y-=t
-  else f.y+=bt end
+ local l,rr,t,bt=f.x-b.x+r,b.x+b.w+r-f.x,f.y-b.y+r,b.y+b.h+r-f.y
+ local m=min(min(l,rr),min(t,bt))
+ if m>0 then
+  if (m==l) f.x-=l
+  if (m==rr) f.x+=rr
+  if (m==t) f.y-=t
+  if (m==bt) f.y+=bt
  end
 end
 
@@ -237,19 +251,40 @@ function upd_play()
  upd_fx()
  for b in all(falling) do
   b.fall+=1
-  if (b.fall%3==0) dust(b.x+rnd(b.w),b.y+b.h-rnd(4),2)
-  if b.fall>=30 then
-   b.dead=true
-   del(falling,b)
-   drop(b.x+b.w/2,b.y+b.h/2,flr(b.mx/6)+2)
-   for n=1,5 do dust(b.x+rnd(b.w),b.y+rnd(b.h),3) end
-  end
+  if (b.fall%3==0) dust(b.x+rnd(b.w)+b.fx*b.ht,b.y+b.h-rnd(4)+b.fy*b.ht,2)
+  if (b.fall>=24) land(b)
  end
  -- camera leads where you walk
  cx+=(px-64+pvx*24-cx)*.08
  cy+=(py-62+pvy*24-cy)*.08
  if (banner>0) banner-=1
  if (gt%120==0) prune()
+end
+
+-- a toppled building lies across
+-- the street: it crushes ground
+-- units and knocks over the next
+-- building like a domino.
+function land(b)
+ b.dead=true
+ del(falling,b)
+ local l=b.ht+2
+ local x0,y0,x1,y1=b.x,b.y,b.x+b.w,b.y+b.h
+ drop((x0+x1)/2,(y0+y1)/2,b.mx\6+2)
+ if (b.fx>0) x1+=l
+ if (b.fx<0) x0-=l
+ if (b.fy>0) y1+=l
+ if (b.fy<0) y0-=l
+ b.x,b.y,b.w,b.h=x0,y0,x1-x0,y1-y0
+ for n=1,6 do dust(x0+rnd(b.w),y0+rnd(b.h),3) end
+ sfx(3) shake(.7)
+ for f in all(foes) do
+  if (not f.d.air and mid(x0,f.x,x1)==f.x and mid(y0,f.y,y1)==f.y) hurt_foe(f,40)
+ end
+ local o=bld(b.i+b.fx,b.j+b.fy)
+ if solid(o) and o.x<x1 and o.x+o.w>x0 and o.y<y1 and o.y+o.h>y0 then
+  hitb(o,99,o.x+o.w/2-b.fx,o.y+o.h/2-b.fy)
+ end
 end
 
 function save()
@@ -274,7 +309,7 @@ function upd_player()
  local slow=false
  nearb(px,py,5+W.growth,function(b)
   slow=true
-  if (gt%4==0) hitb(b,1)
+  if (gt%4==0) hitb(b,1,px,py)
  end)
  if (slow) sp*=.55
  pvx+=(dx*sp-pvx)*.2
@@ -392,13 +427,13 @@ function fire_w(k,l)
    local d=dist(ex,ey)
    if (d<r+f.d.r and ex*dx+ey*dy>-.25*d) hurt_foe(f,dmg,dx*2,dy*2)
   end
-  nearb(ox+dx*r*.6,oy+dy*r*.6,r*.5,function(b) hitb(b,dmg) end)
+  nearb(ox+dx*r*.6,oy+dy*r*.6,r*.5,function(b) hitb(b,dmg,ox,oy) end)
   sfx(0)
   return 52-l*5
  elseif k=="stomp" then
   local r=(22+l*3)*a
   add(fxs,{t=0,d=14,r=r,dmg=2+l,hit={},u=stomp_u,dr=stomp_fx})
-  nearb(px,py,r*.7,function(b) hitb(b,3+l) end)
+  nearb(px,py,r*.7,function(b) hitb(b,3+l,px,py) end)
   shake(.5)
   sfx(4)
   return 170-l*15
@@ -416,7 +451,7 @@ function fire_w(k,l)
     local f=rnd(foes)
     if (dist(f.x-px,f.y-py)<110) tx,ty=f.x,f.y
    end
-   add(fxs,{t=-n*8,d=36,x0=px,y0=py-12,tx=tx,ty=ty,r=(13+l*2)*a,dmg=4+l*2,u=boulder_u,dr=boulder_fx})
+   add(fxs,{t=-n*8,d=36,x0=px,y0=py-12,x=tx,y=ty,r=(13+l*2)*a,dmg=4+l*2,u=blast_u,dr=blast_fx})
   end
   sfx(6)
   return 160-l*12
@@ -456,7 +491,6 @@ function stomp_fx(e)
  local r=e.rr or 0
  local c=e.t<4 and 7 or e.t<9 and 6 or 5
  oval(px-r,py-r*.6,px+r,py+r*.6,c)
- if (r>4) oval(px-r+3,py-r*.6+2,px+r-3,py+r*.6-2,5)
 end
 
 function mouth()
@@ -479,7 +513,7 @@ function breath_u(e)
    if (tp>0 and tp<e.len and abs(ex*e.dy-ey*e.dx)<6+f.d.r) hurt_foe(f,e.dmg,e.dx*.6,e.dy*.6)
   end
   for s=8,e.len,8 do
-   nearb(ox+e.dx*s,oy+6+e.dy*s,3,function(b) hitb(b,e.dmg) end)
+   nearb(ox+e.dx*s,oy+6+e.dy*s,3,function(b) hitb(b,e.dmg,ox,oy) end)
   end
  end
  local s=rnd(e.len)
@@ -497,27 +531,7 @@ function breath_fx(e)
  line(ox,oy,ox+e.dx*e.len*.6,oy+e.dy*e.len*.6,7)
 end
 
-function boulder_u(e)
- if e.t==e.d-1 then
-  boom(e.tx,e.ty,1)
-  for f in all(foes) do
-   local nx,ny,d=norm(f.x-e.tx,f.y-e.ty)
-   if (d<e.r) hurt_foe(f,e.dmg,nx*3,ny*3)
-  end
-  nearb(e.tx,e.ty,e.r*.7,function(b) hitb(b,e.dmg) end)
- end
-end
 
-function boulder_fx(e)
- if (e.t<0) return
- local p=e.t/e.d
- local x,y=e.x0+(e.tx-e.x0)*p,e.y0+(e.ty-e.y0)*p
- local h=-sin(p/2)*34
- ovalfill(x-2,y-1,x+2,y+1,0)
- circfill(x,y-h,3,5)
- circfill(x-1,y-h-1,2,13)
- pset(x-1,y-h-2,6)
-end
 
 -- the army ---------------------
 
@@ -649,8 +663,16 @@ function upd_shots()
   s.x+=s.vx s.y+=s.vy s.l-=1
   if (s.tr and s.l%3==0) part(s.x,s.y,0,0,12,4,1)
   local hit=dist(s.x-px,s.y-py+7)<5+W.growth+s.r
-  if hit or s.l<=0 then
+  -- cover: ground fire stops at
+  -- buildings; missiles fly over
+  local b=bld(s.x\b_sz,s.y\b_sz)
+  local wall=not s.tr and solid(b) and mid(b.x,s.x,b.x+b.w)==s.x and mid(b.y,s.y,b.y+b.h)==s.y
+  if hit or wall or s.l<=0 then
    if (hit) hurt_player(s.d)
+   if wall then
+    part(s.x,s.y,0,-.3,6,4,1)
+    if (s.ex) hitb(b,s.d,s.x-s.vx*9,s.y-s.vy*9)
+   end
    if (s.ex) boom(s.x,s.y,0)
    del(shots,s)
   end
@@ -659,6 +681,32 @@ end
 
 -- jets fly a bombing run along a
 -- line that flashes first.
+-- a lobbed boulder or a dropped
+-- bomb: it flies from x0,y0 to x,y
+-- then blows up. bombs (pl) can
+-- hurt the kaiju too.
+function blast_u(e)
+ if e.t==e.d-1 then
+  boom(e.x,e.y,1)
+  if (e.pl and dist(e.x-px,e.y-py)<12) hurt_player(3)
+  for f in all(foes) do
+   local nx,ny,d=norm(f.x-e.x,f.y-e.y)
+   if (d<e.r) hurt_foe(f,e.dmg,nx*3,ny*3)
+  end
+  nearb(e.x,e.y,e.r*.6,function(b) hitb(b,e.dmg,e.x,e.y) end)
+ end
+end
+
+function blast_fx(e)
+ if (e.t<0) return
+ local p=e.t/e.d
+ local x,y=e.x0+(e.x-e.x0)*p,e.y0+(e.y-e.y0)*p
+ local h=e.pl and 0 or -sin(p/2)*34
+ ovalfill(x-2,y-1,x+2,y+1,0)
+ circfill(x,y-h,e.pl and 1 or 3,5)
+ if (not e.pl) circfill(x-1,y-h-1,2,13)
+end
+
 function upd_jets()
  if defc<=2 then
   jt-=1
@@ -678,29 +726,15 @@ function upd_jets()
    j.x+=j.dx*4 j.y+=j.dy*4
    j.n+=4
    if j.n%12==0 and abs(j.x-j.cx)+abs(j.y-j.cy)<70 then
-    add(fxs,{t=0,d=12,x=j.x,y=j.y+(j.hz and 6 or 0),u=bomb_u,dr=bomb_fx})
+    local y=j.y+(j.hz and 6 or 0)
+    add(fxs,{t=0,d=12,x0=j.x,y0=y-24,x=j.x,y=y,r=14,dmg=8,pl=true,u=blast_u,dr=blast_fx})
    end
    if (j.n>260) del(jets,j)
   end
  end
 end
 
-function bomb_u(e)
- if e.t==e.d-1 then
-  boom(e.x,e.y,1)
-  if (dist(e.x-px,e.y-py)<12) hurt_player(3)
-  for f in all(foes) do
-   if (dist(f.x-e.x,f.y-e.y)<14) hurt_foe(f,8)
-  end
-  nearb(e.x,e.y,8,function(b) hitb(b,6) end)
- end
-end
 
-function bomb_fx(e)
- local h=(e.d-e.t)*2
- circfill(e.x,e.y-h,1,5)
- ovalfill(e.x-2,e.y-1,e.x+2,e.y+1,0)
-end
 
 -- isotopes ---------------------
 
@@ -827,17 +861,16 @@ function draw_fx()
  for p in all(pt) do
   local f=p.l/p.ml
   if p.k==0 then
-   pset(p.x,p.y,f>.6 and 10 or f>.3 and 9 or 8)
+   pset(p.x,p.y,ramp(f,"89a"))
   elseif p.k==1 then
-   local c=f>.75 and 10 or f>.55 and 9 or f>.4 and 8 or f>.25 and 5 or 1
-   circfill(p.x,p.y,p.r*(.4+f*.6),c)
+   circfill(p.x,p.y,p.r*(.4+f*.6),ramp(f,"15589aa"))
   elseif p.k==2 then
    circfill(p.x,p.y,p.r,p.l>1 and 7 or 10)
   elseif p.k==3 then
    local r=p.r+(p.ml-p.l)*(p.c and .8 or 2)
-   circ(p.x,p.y,r,p.c or (f>.6 and 7 or f>.3 and 6 or 5))
+   circ(p.x,p.y,r,p.c or ramp(f,"567"))
   elseif p.k==4 then
-   circfill(p.x,p.y,p.r*f,f>.5 and 13 or 5)
+   circfill(p.x,p.y,p.r*f,ramp(f,"5d"))
   else
    pset(p.x,p.y,p.c)
   end
@@ -889,7 +922,6 @@ function _draw()
   fillp()
  end
  draw_hud()
- if (peek(0x5f80)>0) pout(flr(stat(1)*100).."% "..#foes.." "..#pt,50,114,7)
  if (state=="up") draw_up()
  if (state=="over" or state=="win") draw_end()
 end
@@ -943,7 +975,12 @@ function draw_b(b)
   end
   return
  end
- if (b.fall) ht=flr(ht*(1-b.fall/30))
+ if b.fall then
+  local p=b.fall/24
+  ht=flr(ht*(1-p))
+  x+=b.fx*b.ht*p y+=b.fy*b.ht*p
+  r,bt=x+b.w-1,y+b.h-1
+ end
  if b.shk>0 or b.fall then
   b.shk-=1
   local o=flr(rnd(3))-1
@@ -961,7 +998,6 @@ function draw_b(b)
  rect(x,top,r,wall-1,s[2])
  if (b.ht>9) rectfill(x+3,top+3,x+5,top+4,s[3])
  if (b.ht>14) line(r-3,top,r-3,top-5,6) pset(r-3,top-6,tt%40<20 and 8 or 2)
- if (b.hp<b.mx/2) line(x+3,top+2,x+6,wall-2,0)
 end
 
 function draw_kaiju()
@@ -999,30 +1035,21 @@ function draw_foe(f)
   line(x-c,y-11-s/3,x+c,y-11+s/3,6)
   line(x+s,y-11-c/3,x-s,y-11+c/3,13)
  end
- if (f.stun>0 and tt%20<10) print("?",x-1,y-14,7)
  pal()
 end
 
 function draw_jets()
  for j in all(jets) do
   if j.t<0 then
+   -- the lane flashes before the run
    if tt%10<6 then
-    local c=8
     fillp(0b1100110011001100.1)
-    if j.hz then
-     rectfill(cx,j.cy-9,cx+127,j.cy+9,c)
-    else
-     rectfill(j.cx-9,cy,j.cx+9,cy+127,c)
-    end
+    rectfill(j.dy==0 and cx or j.cx-9,j.dx==0 and cy or j.cy-9,j.dy==0 and cx+127 or j.cx+9,j.dx==0 and cy+127 or j.cy+9,8)
     fillp()
    end
   else
-   ovalfill(j.x-3,j.y+(j.hz and 6 or 0)-1,j.x+3,j.y+(j.hz and 6 or 0)+1,0)
-   if j.hz then
-    spr(13,j.x-4,j.y-4,1,1,j.dx<0)
-   else
-    spr(14,j.x-4,j.y-4,1,1,false,j.dy<0)
-   end
+   ovalfill(j.x-3,j.y+5,j.x+3,j.y+7,0)
+   spr(j.hz and 13 or 14,j.x-4,j.y-4,1,1,j.dx<0,j.dy<0)
   end
  end
 end
@@ -1034,9 +1061,7 @@ function draw_hud()
  rectfill(2,6,2+flr(39*hp/mhp),9,hp<=mhp/4 and tt%20<10 and 14 or 8)
  pout(hp.."/"..mhp,4,6,7,2)
  pout("lv"..lv,46,6,11)
- local s=secs
- local tm=fmt(s)
- pout(tm,70,6,7)
+ pout(fmt(secs),70,6,7)
  local dc=defc<=2 and (tt%30<15 and 8 or 14) or defc==3 and 9 or 10
  pout("defcon "..defc,95,6,dc)
  -- roar meter
@@ -1066,15 +1091,7 @@ function draw_up()
   local l=W[u[1]] or 0
   print(u[2],30,y+4,on and 7 or 6)
   print(u[3],30,y+12,on and 15 or 13)
-  if u[1]!="snack" then
-   if l==0 then
-    print("new!",98,y+4,11)
-   else
-    for p=1,5 do
-     rectfill(30+(p-1)*6,y+19,33+(p-1)*6,y+21,p<=l and 9 or p==l+1 and (tt%20<10 and 10 or 4) or 5)
-    end
-   end
-  end
+  print(l>0 and "lv"..l+1 or "new!",98,y+4,l>0 and 9 or 11)
  end
  if (updelay<=0) cprint("⬆️⬇️ choose  🅾️ take",118,6)
 end
@@ -1091,16 +1108,10 @@ function draw_end()
   cprint("\^w\^tkaiju down",20,8,2)
   cprint("the city survives... for now",40,6)
  end
- local rows={
-  {"survived",fmt(s)},
-  {"buildings flattened",flat},
-  {"units destroyed",kills},
-  {"level reached",lv},
- }
- for n=1,#rows do
-  local r,y=rows[n],56+n*10
-  print(r[1],14,y,6)
-  local v=tostr(r[2])
+ local rows={"survived",fmt(s),"buildings flattened",flat,"units destroyed",kills,"level reached",lv}
+ for n=1,7,2 do
+  local y,v=61+n*5,tostr(rows[n+1])
+  print(rows[n],14,y,6)
   print(v,114-#v*4,y,7)
  end
  print("best "..fmt(dget(0)),14,108,13)
@@ -1118,9 +1129,7 @@ function draw_title()
   local x=n*11-4
   rectfill(x,112-h,x+w,127,1)
   for wy=114-h,110,4 do
-   for wx=x+2,x+w-2,3 do
-    if (rnd()<.4) pset(wx,wy,rnd({10,9,12}))
-   end
+   pset(x+2+rnd(w-3),wy,rnd({10,9,12}))
   end
  end
  srand(t())
