@@ -19,6 +19,7 @@
 //  'runStart'      ()
 //  'runEnd'        (won)
 //  'waveEvent'     (name)                  director announcements ("DEFCON 3", etc)
+//  'labBought'     (id, level)             meta upgrade bought in the Lab
 
 export class Events {
   constructor() { this.map = new Map(); }

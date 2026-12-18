@@ -19,6 +19,7 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eule
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const _local = new THREE.Matrix4();
 
+const _white4 = new THREE.Color(4, 4, 4);
 export class InstancedModel {
   constructor(scene, parts, capacity = 256, { castShadow = false, emissiveFlash = true } = {}) {
     this.capacity = capacity;
@@ -49,7 +50,7 @@ export class InstancedModel {
   alloc() {
     let i = this.free_.length ? this.free_.pop() : (this.used < this.capacity ? this.used++ : -1);
     if (i < 0) return -1;
-    this.alive[i] = 1; this.flashes[i] = 0; this.tints[i] = null;
+    this.alive[i] = 1; this.tints[i] = null; this.flash(i, 0);
     return i;
   }
   free(i) {
@@ -80,7 +81,7 @@ export class InstancedModel {
     for (const p of this.parts) {
       _c.copy(p.base);
       if (t) _c.multiply(t);
-      if (f > 0) _c.lerp(new THREE.Color(4, 4, 4), Math.min(1, f));
+      if (f > 0) _c.lerp(_white4, Math.min(1, f));
       p.mesh.setColorAt(i, _c);
     }
     this.dirty = true;

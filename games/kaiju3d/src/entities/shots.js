@@ -10,7 +10,7 @@
 //   look = 'bullet',             // registered look name (see registerLook)
 //   scale = 1,
 //   pierce = 0,                  // player shots: extra enemies to pass through
-//   blocked = true,              // stopped by standing buildings (ground fire)
+//   blocked = (team != player),  // stopped by standing buildings (ground fire)
 //   homing = 0,                  // turn rate (rad/s) toward nearest target
 //   gravity = 0, vy = 0,         // lobbed shots: land when y <= 0
 //   explode: { r, damage },      // area damage where it ends
@@ -52,6 +52,7 @@ export function createShots() {
       };
       s.idx = look.model.alloc();
       if (s.idx < 0) return null;
+      if (o.blocked === undefined) s.blocked = s.team !== 'player'; // kaiju shots fly over buildings; army fire uses them as cover
       if (s.team === 'player') s.hit = new Set();
       list.push(s);
       return s;
