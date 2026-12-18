@@ -152,7 +152,7 @@ export function createUI(startRun) {
     setText(H.timer, r.finalBoss || left <= 0 ? 'FINAL' : fmtTime(r.time));
     setClass(H.timer, 'final', !!r.finalBoss || left <= 0);
     setClass(H.timer, 'soon', left > 0 && left < 30);
-    setText(H.threat, String(G.director?.threat || ''));
+    { const th = String(G.director?.threat || ''); setText(H.threat, th === 'FINAL' ? 'OMEGA INBOUND' : th); }
     setText(H.kills, fmtNum(r.kills));
     setText(H.gold, fmtNum(r.gold));
     // combo

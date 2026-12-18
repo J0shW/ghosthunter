@@ -189,7 +189,7 @@ export function createEnemies() {
     },
 
     clear() {
-      for (const e of list) { if (e.mesh) G.scene.remove(e.mesh); else if (e.idx >= 0) models[e.id].free(e.idx); }
+      for (const e of list) { try { e.def.dispose?.(e); } catch (err) { console.warn(err); } if (e.mesh) G.scene.remove(e.mesh); else if (e.idx >= 0) models[e.id].free(e.idx); }
       list.length = 0; bosses.length = 0; hash.clear();
       for (const k in models) models[k].commit();
     },

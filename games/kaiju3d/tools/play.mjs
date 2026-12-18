@@ -11,6 +11,7 @@ const out = process.argv[3] || '/tmp/k3d';
 const secs = +(process.argv[4] || 20);
 const charId = process.argv[5] || 'rex';
 const fast = +(process.argv[6] || 1);
+const setup = process.argv[7] || ''; // optional JS run in the page after the run starts (G is window.__G)
 const types = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' };
 const srv = http.createServer((q, r) => {
   const f = path.join(dir, decodeURIComponent(q.url === '/' ? 'index.html' : q.url.split('?')[0]));
@@ -26,6 +27,7 @@ await pg.goto(`http://localhost:${port}/`);
 await pg.waitForTimeout(1500);
 await pg.screenshot({ path: `${out}-title.png` });
 await pg.evaluate(([c, f]) => { window.__startRun(c); window.__G.debug.fast = f; }, [charId, fast]);
+if (setup) await pg.evaluate(`(() => { const G = window.__G; ${setup} })()`);
 const dirs = ['KeyD', 'KeyS', 'KeyA', 'KeyW'];
 const shots = 6;
 for (let i = 0; i < shots; i++) {
@@ -34,7 +36,7 @@ for (let i = 0; i < shots; i++) {
   const t0 = Date.now();
   while (Date.now() - t0 < (secs * 1000) / shots) {
     await pg.waitForTimeout(250);
-    // auto-pick level-up choices
+    // auto-pick level-up choices (chests open after their animation)
     await pg.evaluate(() => { const G = window.__G; if (G.state === 'levelup' || G.state === 'chest') G.progression.choose(0); });
   }
   await pg.keyboard.up(k);
@@ -42,7 +44,7 @@ for (let i = 0; i < shots; i++) {
 }
 const info = await pg.evaluate(() => {
   const G = window.__G;
-  return { state: G.state, time: G.run?.time?.toFixed(1), level: G.run?.level, kills: G.run?.kills, hp: G.player?.hp?.toFixed(0), enemies: G.enemies.list.length, shots: G.shots.list.length, pickups: G.pickups.list.length, weapons: G.arsenal.list.map((w) => w.id + w.level).join(','), calls: G.renderer.info.render.calls, tris: G.renderer.info.render.triangles };
+  return { state: G.state, time: G.run?.time?.toFixed(1), level: G.run?.level, kills: G.run?.kills, hp: G.player?.hp?.toFixed(0), enemies: G.enemies.list.length, shots: G.shots.list.length, pickups: G.pickups.list.length, weapons: G.arsenal.list.map((w) => w.id + w.level).join(','), calls: G.renderer.info.render.calls, threat: G.director.threat, bosses: G.enemies.bosses.map((e) => e.def.id + ':' + Math.round(e.hp)).join(','), tris: G.renderer.info.render.triangles };
 });
 console.log(JSON.stringify(info));
 for (const e of [...new Set(errs)].slice(0, 20)) console.log(e);

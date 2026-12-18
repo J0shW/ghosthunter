@@ -23,7 +23,7 @@ import './../content/lab.js';
 
 // XP needed for level L -> L+1. Cumulative: L20 ~1.3k xp, L35 ~4.8k, L40 ~6.6k, L45 ~8.8k
 // (a 15:00 run at ~7 xp/s average, before growth bonuses, lands around 40).
-export function xpFor(L) { return Math.round(6 + (L - 1) * 5.5 + Math.pow(Math.max(0, L - 1), 2) * 0.12); }
+export function xpFor(L) { return Math.round(5 + (L - 1) * 4.5 + Math.pow(Math.max(0, L - 1), 2) * 0.12); }
 
 const RARITY_W = { common: 100, rare: 38, epic: 11, legendary: 3 };
 const RARITY_LUCK = { common: 0, rare: 1, epic: 1.7, legendary: 2.4 };
