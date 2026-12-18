@@ -32,6 +32,11 @@ function shareGrid(material) {
   if (material.userData.ps1) return;
   material.userData.ps1 = true;
   const prev = material.onBeforeCompile;
+  // three caches programs by customProgramCacheKey(), which defaults to onBeforeCompile's source text;
+  // keep the original key so differently-patched materials never share a program
+  const own = Object.prototype.hasOwnProperty.call(material, 'customProgramCacheKey') ? material.customProgramCacheKey.bind(material) : null;
+  const prevKey = prev ? prev.toString() : '';
+  material.customProgramCacheKey = () => (own ? own() : prevKey) + '|ps1';
   material.onBeforeCompile = (shader, r) => { shader.uniforms.ps1Grid = ps1Grid; prev?.call(material, shader, r); };
   material.needsUpdate = true;
 }

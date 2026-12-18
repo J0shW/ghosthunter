@@ -1,11 +1,12 @@
-// The city. OWNER: city & fx agent.
-// An endless night city streamed in 40 m blocks around the player.
+// The city. OWNER: city agent.
+// An endless neon-Japan night city ("Shinhama"), streamed in 36 m blocks around the player,
+// drawn like a 1997 PS1 game: boxy buildings whose detail lives in one shared pixel atlas.
 // Interface used elsewhere:
-//   update(dt)                         stream chunks around the player, animate falls, cars
+//   update(dt)                         stream chunks around the player, animate falls, cars, train
 //   resolveCircle(ent, r)              push a ground entity out of standing buildings (skips ent.air / ent.flying)
-//   playerContact(p, dt)               player crashing into buildings (returns slow factor 0..1);
-//                                      also pushes the player out (unless flying). If the player
-//                                      module does not call it, city.update calls it itself.
+//   playerContact(p, dt)               player crashing into buildings (returns slow factor 0..1, 1 when flying);
+//                                      also pushes the player out. If the player module does not call it,
+//                                      city.update calls it itself.
 //   blocksShot(x, z, y)                true if a standing building occupies this point (cover)
 //   damageCircle(x, z, r, dmg, ox, oz) damage buildings in a circle (ox,oz = blow origin)
 //   damageSegment(ax, az, bx, bz, w, dmg)
@@ -13,21 +14,27 @@
 //   reset(seed)
 // Building objects: { x, z, hx, hz, size, height (= h), hp, maxHp, type, color, score, round }.
 // Events: 'buildingHit' (b, amount, cause), 'buildingDown' (b, dir{x,z}, cause).
-// Also tunes the scene fog / background / lights for the night look (renderer.js is lead-owned).
-// Draw calls: ~17 (6 building archetypes, rubble, roof lights, signs, lamps x2, trees, parks, cars x2, ground).
+// Lighting / fog / background are set by look.js applyLighting() (lead); this file sets none.
+// Draw calls: ~23 (4 building shapes, viaduct, foot bridges, rubble, signs, glows, roof kit,
+// billboard frames, poles, wires, trees, shrines, vending, lanterns, cars x2, beams, train, ground).
 
 import * as THREE from 'three';
 import { G } from '../core/game.js';
 import { hash2, RNG, segDist, yawOf } from '../core/math.js';
 import { hitLine } from '../core/combat.js';
+import { cityAtlas, vSignRect, hSignRect, billboardRect, rectUV, VSIGNS, HSIGNS, BILLBOARDS, PR, sw } from './cityAtlas.js';
 import {
-  BLOCK, LOT0, LOT1, LAMP_D, LAMP_A, makeWindowAtlas, makeBuildingMaterial, makeGroundMaterial, archetypeGeometries,
-  rubbleGeometry, treeGeometry, lampPoleGeometry, lampHeadGeometry, carGeometry, carLightGeometry,
+  BLOCK, LOT0, LOT1, POLE_A, TRAIN_Y, STYLE, BRIDGE_SPAN, setGrid, isAveX, isAveZ, isTrain, walkX, walkZ,
+  makeBuildingMaterial, makeGroundMaterial, makePropMaterial, makeSignMaterial, makeGlowMaterial,
+  buildingGeometries, viaductGeometry, pedBridgeGeometry, rubbleGeometry, roofKitGeometry, billboardFrameGeometry,
+  poleGeometry, wireGeometry, vendingGeometry, lanternGeometry, treeGeometry, shrineGeometry,
+  sedanGeometry, vanGeometry, carBeamGeometry, trainCarGeometry, signGeometry, glowGeometry,
 } from './cityAssets.js';
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _F = new THREE.Matrix4(), _T = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _ax = new THREE.Vector3(), _c = new THREE.Color(), _v = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
 
 // Instanced pool with alloc/release and optional custom per-instance attributes.
 class Pool {
@@ -40,21 +47,23 @@ class Pool {
     }
     const m = new THREE.InstancedMesh(geo, mat, cap);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.setColorAt(0, _c.set(0xffffff));
+    _c.set(0xffffff);
+    for (let i = 0; i < cap; i++) m.setColorAt(i, _c);
     m.instanceColor.setUsage(THREE.DynamicDrawUsage);
     m.count = 0; m.frustumCulled = false;
     scene.add(m);
     this.mesh = m;
   }
-  alloc() { const i = this.free.length ? this.free.pop() : this.used < this.cap ? this.used++ : -1; return i; }
+  alloc() { const i = this.free.length ? this.free.pop() : this.used < this.cap ? this.used++ : -1; if (i >= 0) this.color(i, 0xffffff); return i; }
   release(i) { if (i < 0) return; this.mesh.setMatrixAt(i, ZERO); this.free.push(i); this.dirty = true; }
   matrix(i, m) { this.mesh.setMatrixAt(i, m); this.dirty = true; }
   place(i, x, y, z, yaw, sx, sy, sz) {
-    _q.setFromAxisAngle(_v.set(0, 1, 0), yaw);
+    _q.setFromAxisAngle(UP, yaw);
     _m.compose(_p.set(x, y, z), _q, _s.set(sx, sy, sz));
     this.mesh.setMatrixAt(i, _m); this.dirty = true;
+    return _m;
   }
-  color(i, hex) { this.mesh.setColorAt(i, _c.set(hex)); this.dirty = true; }
+  color(i, hex) { this.mesh.setColorAt(i, typeof hex === 'number' ? _c.set(hex) : hex); this.dirty = true; }
   attr(name, i, a, b, c, d) {
     const at = this.attrs[name], s = at.itemSize, arr = at.array, o = i * s;
     arr[o] = a; if (s > 1) arr[o + 1] = b; if (s > 2) arr[o + 2] = c; if (s > 3) arr[o + 3] = d;
@@ -70,47 +79,64 @@ class Pool {
   clear() { this.used = 0; this.free.length = 0; this.mesh.count = 0; this.dirty = false; }
 }
 
-// archetype -> window atlas row, palette
-const ARCH = {
-  tower: { row: 1, cols: [0x5a6c92, 0x62628a, 0x4c6e86, 0x6a7096, 0x585a7e] },
-  round: { row: 1, cols: [0x4e6e90, 0x5a7898, 0x64648e] },
-  office: { row: 0, cols: [0x767c96, 0x86788e, 0x6c788e, 0x8a8ea0, 0x7a8696] },
-  apartment: { row: 2, cols: [0xa07e74, 0x7e889e, 0xa89080, 0x72868e, 0x92829c, 0xae7e6a] },
-  warehouse: { row: 3, cols: [0x88887a, 0x968a78, 0x74828a, 0x9a8466] },
-  gastank: { row: 3, cols: [0xc0c0c8, 0xc8b898, 0xa8b8bc] },
+// facade tints (multiply the atlas): tile beige, grey, pale blue, sage, brick, white tile, dark
+// (warm-leaning: the night lighting is strongly blue)
+const TINTS = {
+  shop: [0xe8d0a8, 0xc8bcb0, 0xb0b8c0, 0xc8d0a8, 0xd89878, 0xf0e8d8, 0xa8988c, 0xe0b0a8, 0xd8c890],
+  office: [0xc0b8b0, 0xd0c4b0, 0xa8acb0, 0xd8d0c0, 0x9a948c],
+  glass: [0xc8c8d8, 0xb8c0d0, 0xd0c8d8],
+  house: [0xe8d8b8, 0xd8c4a0, 0xc8c4b8, 0xf0e0c8, 0xb8a888],
+  ind: [0xb0b0a0, 0xc0a888, 0x98a8a0, 0xc8b890],
+  tank: [0xf0ece0, 0xe8e8e8],
 };
-const SIGN_COLORS = [0xff3d8b, 0x3df2ff, 0xffd23d, 0x9d5cff, 0x4dff8a, 0xff6a2a];
-const CAR_COLORS = [0xc0302a, 0x2a5ac0, 0xd0d0d4, 0x202024, 0xe0b030, 0x2a8a5a, 0x8a8a90, 0x602a80];
+const CAR_SEDAN = [0, 0, 1, 1, 2, 2, 8], CAR_VAN = [3, 4, 5, 5, 6, 7];
+// glow colour for each sign (dominant bright colour of the design)
+const bright = (h) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) & 255) + ((n >> 8) & 255) + (n & 255); };
+const pickGlow = (bg, fg) => {
+  const sat = (h) => { const n = parseInt(h.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255; return Math.max(r, g, b) - Math.min(r, g, b); };
+  return parseInt((sat(bg) > sat(fg) && bright(bg) > 150 ? bg : sat(fg) > 60 ? fg : bg).slice(1), 16);
+};
+const VGLOW = VSIGNS.map(([, bg, fg]) => pickGlow(bg, fg));
+const HGLOW = HSIGNS.map(([, bg, fg]) => pickGlow(bg, fg));
+const BBGLOW = [0x1d3fbf, 0xffd400, 0x2ee6ff, 0xc81e28, 0xff2e88, 0xf4f1e8, 0xffae42, 0x1a6a3a, 0x2ee6ff, 0xe01b24, 0x6aff5a, 0xff2e88];
+const VSIGN_IDS = [...VSIGNS.keys(), ...VSIGNS.map((_, k) => 32 + k)];
+const HSIGN_IDS = [...HSIGNS.keys(), ...HSIGNS.map((_, k) => 16 + k)];
 
 export function createCity() {
   const scene = G.scene;
-  // ---- night look (renderer.js is lead-owned; tuned here) ----
-  scene.background = new THREE.Color(0x0c0f24);
-  if (scene.fog) { scene.fog.color.set(0x0c0f24); scene.fog.near = 62; scene.fog.far = 150; }
-  else scene.fog = new THREE.Fog(0x0c0f24, 62, 150);
-  if (G.lights) {
-    G.lights.hemi.color.set(0x8a9cff); G.lights.hemi.groundColor.set(0x1c1226); G.lights.hemi.intensity = 0.85;
-    G.lights.sun.color.set(0xb8c8ff); G.lights.sun.intensity = 0.8;
-  }
-
-  const uniforms = { uCut: { value: new THREE.Vector4(0, 0, 0, 0) }, uTime: { value: 0 } };
-  const atlas = makeWindowAtlas();
+  const uniforms = { uCut: { value: new THREE.Vector4(0, 0, 0, 0) }, uTime: { value: 0 }, uGrid: { value: new THREE.Vector4() } };
+  const atlas = cityAtlas();
   const bMat = makeBuildingMaterial(atlas, uniforms);
-  const geos = archetypeGeometries();
-  const bPools = {};
-  for (const k in geos) bPools[k] = new Pool(scene, geos[k], bMat, k === 'gastank' ? 200 : 700, { aBld: 4, aSeed: 1 });
-  const rubble = new Pool(scene, rubbleGeometry(), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), 900);
-  const roofLights = new Pool(scene, new THREE.OctahedronGeometry(0.45, 0), new THREE.MeshBasicMaterial({ color: 0xff2a2a }), 400);
-  const signs = new Pool(scene, new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 300);
-  const lampPoles = new Pool(scene, lampPoleGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), 700);
-  const lampHeads = new Pool(scene, lampHeadGeometry(), new THREE.MeshBasicMaterial({ color: 0xffe0a8 }), 700);
-  const trees = new Pool(scene, treeGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), 900);
-  const parks = new Pool(scene, new THREE.BoxGeometry(1, 0.12, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), 120);
-  const cars = new Pool(scene, carGeometry(), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), 80);
-  const carLights = new Pool(scene, carLightGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), 80);
-  const allPools = [...Object.values(bPools), rubble, roofLights, signs, lampPoles, lampHeads, trees, parks, cars, carLights];
+  const propMat = makePropMaterial(atlas, false), propOff = makePropMaterial(atlas, true);
+  const signMat = makeSignMaterial(atlas, uniforms), glowMat = makeGlowMaterial();
+  const geos = buildingGeometries();
+  const BA = { aBld: 4, aSeed: 1 };
+  const bPools = {
+    block: new Pool(scene, geos.block, bMat, 1200, BA),
+    tower: new Pool(scene, geos.tower, bMat, 160, BA),
+    house: new Pool(scene, geos.house, bMat, 700, BA),
+    tank: new Pool(scene, geos.tank, bMat, 160, BA),
+  };
+  const viaducts = new Pool(scene, viaductGeometry(), bMat, 60, BA);
+  const bridges = new Pool(scene, pedBridgeGeometry(), bMat, 60, BA);
+  const rubble = new Pool(scene, rubbleGeometry(), propMat, 1200);
+  const signs = new Pool(scene, signGeometry(), signMat, 4000, { aRect: 4, aFx: 2 });
+  const glows = new Pool(scene, glowGeometry(), glowMat, 1600);
+  const roofKits = new Pool(scene, roofKitGeometry(), propMat, 500);
+  const bbFrames = new Pool(scene, billboardFrameGeometry(), propMat, 300);
+  const poles = new Pool(scene, poleGeometry(), propMat, 500);
+  const wires = new Pool(scene, wireGeometry(), propMat, 500);
+  const trees = new Pool(scene, treeGeometry(), propMat, 700);
+  const shrines = new Pool(scene, shrineGeometry(), propMat, 40);
+  const vending = new Pool(scene, vendingGeometry(), propOff, 400, { aOff: 2 });
+  const lanterns = new Pool(scene, lanternGeometry(), propOff, 700, { aOff: 2 });
+  const sedans = new Pool(scene, sedanGeometry(), propOff, 50, { aOff: 2 });
+  const vans = new Pool(scene, vanGeometry(), propOff, 50, { aOff: 2 });
+  const beams = new Pool(scene, carBeamGeometry(), glowMat, 100);
+  const trainCars = new Pool(scene, trainCarGeometry(), propMat, 8);
+  const allPools = [...Object.values(bPools), viaducts, bridges, rubble, signs, glows, roofKits, bbFrames, poles, wires, trees, shrines, vending, lanterns, sedans, vans, beams, trainCars];
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), makeGroundMaterial());
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), makeGroundMaterial(atlas, uniforms));
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
 
@@ -120,6 +146,7 @@ export function createCity() {
   const falling = [];           // toppling buildings
   const hot = [];               // buildings with a decaying hit flash
   const carList = [];
+  const train = { on: false, x: 0, z: 0, dir: 1, wait: 4, idx: [] };
   let centerI = 1e9, centerJ = 1e9;
   let contactCalled = false;
   let fxBudget = 0;
@@ -129,163 +156,304 @@ export function createCity() {
   function district(i, j) {
     const d = hash2(Math.floor((i + 1000) / 3), Math.floor((j + 1000) / 3), seed + 11);
     const r = hash2(i, j, seed + 3);
-    if (r < 0.06) return 'park';
-    if (r < 0.1) return 'plaza';
-    if (d < 0.34) return 'downtown';
-    if (d < 0.72) return 'residential';
-    if (d < 0.86) return 'mixed';
+    if (r < 0.05) return 'shrine';
+    if (r < 0.085) return 'plaza';
+    if (d < 0.3) return 'downtown';
+    if (d < 0.6) return 'shopping';
+    if (d < 0.88) return 'residential';
     return 'industrial';
+  }
+
+  // static prop helper: alloc + place + remember on the chunk
+  function prop(c, pool, x, y, z, yaw, sx = 1, sy = 1, sz = 1) {
+    const i = pool.alloc(); if (i < 0) return -1;
+    pool.place(i, x, y, z, yaw, sx, sy, sz);
+    c.props.push(pool, i);
+    return i;
+  }
+  function glow(list, x, z, w, len, colorHex, k, yaw = 0) {
+    const i = glows.alloc(); if (i < 0) return;
+    glows.place(i, x, 0, z, yaw, w, 1, len);
+    _c.set(colorHex).multiplyScalar(k);
+    glows.color(i, _c);
+    list.push(glows, i);
+  }
+
+  // split [a, b] into frontages of width [wMin, wMax] separated by alley gaps
+  function frontages(rng, a, b, wMin, wMax) {
+    const out = [];
+    let x = a;
+    while (b - x > wMin * 0.7) {
+      let w = rng.range(wMin, wMax);
+      if (b - x - w < wMin * 0.8) w = b - x;
+      out.push([x, x + w]);
+      x += w + (rng.chance(0.3) ? rng.range(1.6, 2.6) : rng.range(0.5, 1.1));
+    }
+    return out;
   }
 
   function genChunk(i, j) {
     const ox = i * BLOCK, oz = j * BLOCK;
     const rng = new RNG(((hash2(i, j, seed) * 4294967296) >>> 0) + 1);
-    const c = { i, j, buildings: [], props: [], trees: [], rubble: [], ox, oz };
+    const c = { i, j, buildings: [], props: [], trees: [], rubble: [], ox, oz, nb: 0 };
     let kind = district(i, j);
-    if (i >= -1 && i <= 0 && j >= -1 && j <= 0) kind = ((i + j) & 1) ? 'park' : 'plaza'; // open spawn area
+    if (i >= -1 && i <= 0 && j >= -1 && j <= 0) kind = ((i + j) & 1) ? 'shrine' : 'plaza'; // open spawn area
     c.kind = kind;
-    const span = LOT1 - LOT0;
-    let nb = 0;
-    const add = (type, cx, cz, w, d, h) => addBuilding(c, nb++, type, ox + cx, oz + cz, w, d, h, rng);
-    if (kind === 'downtown') {
-      if (rng.chance(0.2)) {
-        add(rng.chance(0.5) ? 'tower' : 'round', LOT0 + span / 2, LOT0 + span / 2, span - rng.range(3, 6), span - rng.range(3, 6), rng.range(27, 34));
-      } else {
-        const n = 2, s = span / n;
-        for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-          if (rng.chance(0.08)) continue;
-          const w = s - rng.range(1.5, 3.5), d = s - rng.range(1.5, 3.5);
-          const t = rng.next();
-          const type = t < 0.45 ? 'tower' : t < 0.58 ? 'round' : 'office';
-          const h = type === 'office' ? rng.range(10, 17) : rng.range(15, 25);
-          add(type, LOT0 + s * (a + 0.5) + rng.range(-0.6, 0.6), LOT0 + s * (b + 0.5) + rng.range(-0.6, 0.6), w, d, h);
+    const lx0 = ox + walkX(i), lx1 = ox + BLOCK - walkX(i + 1), lz0 = oz + walkZ(j), lz1 = oz + BLOCK - walkZ(j + 1);
+    const add = (type, style, x0, x1, z0, z1, h, face) => addBuilding(c, type, style, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, h, face, rng);
+
+    if (kind === 'downtown' || kind === 'shopping' || kind === 'residential') {
+      const dt = kind === 'downtown', sh = kind === 'shopping', rs = kind === 'residential';
+      let tower = dt && rng.chance(0.3);
+      const dMin = dt ? 8 : rs ? 7 : 7, dMax = dt ? 11 : rs ? 8.5 : 9.5;
+      const wMin = dt ? 6 : rs ? 6 : 4.5, wMax = dt ? 11 : rs ? 8.5 : 8;
+      const heightOf = (corner) => {
+        if (rs) return rng.chance(0.25) ? ['block', STYLE.shopApt, rng.range(9.5, 13)] : ['house', STYLE.house, rng.range(6, 7.6)];
+        if (dt) { const h = rng.range(11, 25) * (corner ? 1.08 : 1); return [h > 22 ? 'tower' : 'block', h > 22 ? STYLE.glass : rng.chance(0.6) ? STYLE.shopOffice : STYLE.shopApt, h]; }
+        const h = rng.chance(0.15) ? rng.range(14, 19) : rng.range(6.6, 13.5);
+        return ['block', rng.chance(0.7) ? STYLE.shopApt : STYLE.shopOffice, h];
+      };
+      const dS = rng.range(dMin, dMax), dN = rng.range(dMin, dMax);
+      // south row (faces +z), north row (faces -z): full lot width
+      for (const [a, b] of frontages(rng, lx0, lx1, wMin, wMax)) { const [t, s, h] = heightOf(a === lx0 || b === lx1); add(t, s, a, b, lz1 - dS * rng.range(0.85, 1), lz1, h, 'S'); }
+      if (tower) {
+        const tz0 = lz0 + 1.2, tz1 = lz1 - dS - 1.6;
+        if (tz1 - tz0 > 8) add('tower', STYLE.glass, lx0 + 1.5, lx1 - 1.5, tz0, tz1, rng.range(24, 29), 'S');
+        else tower = false;
+      }
+      if (!tower) {
+        for (const [a, b] of frontages(rng, lx0, lx1, wMin, wMax)) { const [t, s, h] = heightOf(a === lx0 || b === lx1); add(t, s, a, b, lz0, lz0 + dN * rng.range(0.85, 1), h, 'N'); }
+        const zA = lz0 + dN + 1.2, zB = lz1 - dS - 1.2;
+        if (zB - zA > 4) {
+          const dW = rng.range(dMin, dMax) * 0.9, dE = rng.range(dMin, dMax) * 0.9;
+          for (const [a, b] of frontages(rng, zA, zB, wMin, wMax)) { const [t, s, h] = heightOf(false); add(t, s, lx0, lx0 + dW, a, b, h, 'W'); }
+          for (const [a, b] of frontages(rng, zA, zB, wMin, wMax)) { const [t, s, h] = heightOf(false); add(t, s, lx1 - dE, lx1, a, b, h, 'E'); }
+          // interior: a courtyard tree, a small building or nothing (parking)
+          const ix0 = lx0 + dW + 1.4, ix1 = lx1 - dE - 1.4;
+          if (ix1 - ix0 > 5 && zB - zA > 5) {
+            if (rs || rng.chance(0.4)) addTree(c, (ix0 + ix1) / 2, (zA + zB) / 2, rng, 0.9);
+            else { const [t, s, h] = heightOf(false); add(t === 'house' ? 'block' : t, s, ix0, ix1, zA, zB, Math.min(h, 16), 'S'); }
+          }
         }
       }
-    } else if (kind === 'residential' || kind === 'mixed') {
-      const n = 3, s = span / n;
-      for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-        if ((a === 1 && b === 1 && rng.chance(0.5)) || rng.chance(0.08)) { if (rng.chance(0.6)) addTree(c, ox + LOT0 + s * (a + 0.5), oz + LOT0 + s * (b + 0.5), rng); continue; }
-        const w = s - rng.range(1, 2.4), d = s - rng.range(1, 2.4);
-        const office = kind === 'mixed' ? rng.chance(0.45) : rng.chance(0.12);
-        add(office ? 'office' : 'apartment', LOT0 + s * (a + 0.5), LOT0 + s * (b + 0.5), w, d, office ? rng.range(9, 15) : rng.range(6, 12));
+      // vending machines against a south front, lanterns under izakaya eaves
+      const front = c.buildings.filter((b) => b.face === 'S' && b.type !== 'tower');
+      for (let n = rng.int(rs ? 1 : 0, rs ? 2 : 2); n > 0 && front.length; n--) {
+        const b = rng.pick(front), k = rng.int(1, 3);
+        let x = b.x - b.hx + 0.8 + rng.range(0, Math.max(0, b.hx * 2 - k * 1.05 - 1.2));
+        for (let q = 0; q < k; q++, x += 1.05) {
+          const v = prop(c, vending, x, 0, b.z + b.hz + 0.42, 0);
+          if (v >= 0) vending.attr('aOff', v, (rng.int(0, 3) * 16) / 512, 0);
+        }
+        glow(c.props, x - k * 0.52, b.z + b.hz + 0.8, k * 1.2 + 0.8, 3.2, 0xbfe8ff, 0.22);
+      }
+      if (sh || dt) for (const b of front) {
+        if (!rng.chance(sh ? 0.35 : 0.15) || b.hx < 2) continue;
+        const n = Math.max(2, Math.floor(b.hx * 2 / 1.0)), v = rng.int(0, 2);
+        for (let q = 0; q < n; q++) {
+          const l = prop(c, lanterns, b.x - b.hx + 0.5 + q * ((b.hx * 2 - 1) / Math.max(1, n - 1)), 2.35, b.z + b.hz + 0.45, 0);
+          if (l >= 0) lanterns.attr('aOff', l, (v * 16) / 512, 0);
+        }
+        glow(c.props, b.x, b.z + b.hz + 0.3, b.hx * 2 + 1, 4.5, v === 0 ? 0xff3b30 : 0xffae42, 0.26);
       }
     } else if (kind === 'industrial') {
+      const LX = lx1 - lx0, LZ = lz1 - lz0;
       if (rng.chance(0.55)) {
-        add('warehouse', LOT0 + span / 2, LOT0 + 5.5, span - 2, 9.5, rng.range(4.5, 6.5));
-        const r = rng.range(3.2, 4.2);
-        add('gastank', LOT0 + 5, LOT1 - 5.5, r * 2, r * 2, rng.range(6, 8));
-        add('gastank', LOT1 - 5, LOT1 - 5.5, r * 2, r * 2, rng.range(6, 8));
+        add('block', STYLE.ind, lx0 + 0.5, lx1 - 0.5, lz0 + 0.5, lz0 + Math.min(11, LZ * 0.45), rng.range(6, 9), 'N');
+        const D = rng.range(6.5, 8.5);
+        for (const x of [lx0 + D / 2 + 1.5, lx1 - D / 2 - 1.5]) addTank(c, x, lz1 - D / 2 - 1.5, D, rng);
       } else {
-        add('warehouse', LOT0 + 5.5, LOT0 + span / 2, 9.5, span - 2, rng.range(4.5, 6.5));
-        add('warehouse', LOT1 - 5.5, LOT0 + span / 2 - 3, 9, span - 8, rng.range(5, 7));
-        if (rng.chance(0.6)) add('gastank', LOT1 - 5.5, LOT1 - 3, 5, 5, rng.range(6, 8));
+        add('block', STYLE.ind, lx0 + 0.5, lx0 + LX * 0.45, lz0 + 1, lz1 - 1, rng.range(6, 9), 'W');
+        add('block', STYLE.ind, lx1 - LX * 0.42, lx1 - 0.5, lz0 + 1, lz0 + LZ * 0.55, rng.range(6.5, 10), 'E');
+        if (rng.chance(0.75)) { const D = rng.range(6, 7.5); addTank(c, lx1 - D / 2 - 1.5, lz1 - D / 2 - 1, D, rng); }
       }
-    } else { // park / plaza
-      const p = parks.alloc();
-      if (p >= 0) {
-        parks.place(p, ox + BLOCK / 2, 0.06, oz + BLOCK / 2, 0, LOT1 - LOT0 + 0.6, 1, LOT1 - LOT0 + 0.6);
-        parks.color(p, kind === 'park' ? 0x3f7048 : 0x6c6a7c);
-        c.props.push([parks, p]);
-      }
-      if (kind === 'plaza') { // a glowing fountain pool in the middle
-        const f = signs.alloc();
-        if (f >= 0) { signs.place(f, ox + BLOCK / 2, 0.1, oz + BLOCK / 2, Math.PI / 4, 7, 0.2, 7); signs.color(f, 0x0e3a5a); c.props.push([signs, f]); }
-      }
-      const nt = kind === 'park' ? rng.int(8, 14) : rng.int(3, 6);
-      for (let k = 0; k < nt; k++) {
-        let tx = rng.range(LOT0 + 2, LOT1 - 2), tz = rng.range(LOT0 + 2, LOT1 - 2);
-        if (kind === 'plaza') { const a = (k / nt) * Math.PI * 2; tx = BLOCK / 2 + Math.cos(a) * 8; tz = BLOCK / 2 + Math.sin(a) * 8; }
-        addTree(c, ox + tx, oz + tz, rng);
+    } else { // shrine / plaza: open ground
+      const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
+      const s = prop(c, bPools.block, cx, -0.02, cz, 0, lx1 - lx0 + 0.4, 0.14, lz1 - lz0 + 0.4);
+      if (s >= 0) { bPools.block.attr('aBld', s, kind === 'shrine' ? STYLE.gravel : STYLE.paving, 0, 0, 0); bPools.block.attr('aSeed', s, 0.5); bPools.block.color(s, kind === 'shrine' ? 0x9a9488 : 0x8a8894); }
+      if (kind === 'shrine') {
+        prop(c, shrines, cx, 0.1, cz - 1, 0);
+        for (let k = 0; k < 7; k++) {
+          const a = rng.range(0, Math.PI * 2), rr = rng.range(7, 10.5);
+          const tx = cx + Math.cos(a) * rr, tz = cz - 2 + Math.sin(a) * rr * 0.8;
+          if (Math.abs(tx - cx) < 2.6 && tz > cz) continue; // keep the approach open
+          addTree(c, tx, tz, rng, rng.range(1.1, 1.5));
+        }
+        for (const x of [cx - 1.7, cx + 1.7]) {
+          const l = prop(c, lanterns, x, 2.6, cz + 3.5, 0);
+          if (l >= 0) lanterns.attr('aOff', l, 16 / 512, 0);
+        }
+        glow(c.props, cx, cz + 3.2, 5, 5, 0xffae42, 0.22);
+      } else {
+        for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2 + 0.3; addTree(c, cx + Math.cos(a) * 8.5, cz + Math.sin(a) * 8.5, rng, 0.9); }
+        for (let q = 0; q < 2; q++) { const v = prop(c, vending, cx - 0.5 + q * 1.05, 0, cz - 4, 0); if (v >= 0) vending.attr('aOff', v, (q * 16) / 512, 0); }
+        glow(c.props, cx, cz - 3.6, 3, 3, 0xbfe8ff, 0.25);
       }
     }
-    // street lamps on the four sidewalks (matching the ground glow pools)
-    const L0 = LAMP_D, L1 = BLOCK - LAMP_D, A0 = LAMP_A, A1 = BLOCK - LAMP_A, H = Math.PI / 2;
-    const lamps = [[L0, A0, Math.PI], [L0, A1, Math.PI], [L1, A0, 0], [L1, A1, 0], [A0, L0, H], [A1, L0, H], [A0, L1, -H], [A1, L1, -H]];
-    for (const [lx, lz, yaw] of lamps) {
-      const a = lampPoles.alloc(), b = lampHeads.alloc();
-      const y = yaw; // arm points toward the nearer street centre
-      if (a >= 0) { lampPoles.place(a, ox + lx, 0, oz + lz, y, 1, 1, 1); c.props.push([lampPoles, a]); }
-      if (b >= 0) { lampHeads.place(b, ox + lx, 0, oz + lz, y, 1, 1, 1); c.props.push([lampHeads, b]); }
+
+    // ---- street furniture on the two street lines this chunk owns (x = ox and z = oz)
+    const bridgeX = !(i >= -1 && i <= 1 && j >= -1 && j <= 0) && hash2(i, j, seed + 71) < 0.1;
+    const bridgeZ = !bridgeX && !isTrain(j) && !(i >= -1 && i <= 0 && j >= -1 && j <= 1) && hash2(i, j, seed + 73) < 0.1;
+    // vertical street x = ox (runs along z); poles on its +x sidewalk
+    if (!bridgeX) {
+      const px = ox + walkX(i) - 0.45;
+      for (const a of POLE_A) prop(c, poles, px, 0, oz + a, 0);
+      if (!isAveX(i)) { prop(c, wires, px, 0, oz + POLE_A[0], -Math.PI / 2, POLE_A[1] - POLE_A[0], 1, 1); prop(c, wires, px, 0, oz + POLE_A[1], -Math.PI / 2, BLOCK + POLE_A[0] - POLE_A[1], 1, 1); }
+    } else {
+      const span = 2 * (walkX(i) - 0.9);
+      const b = bridges.alloc();
+      if (b >= 0) { bridges.place(b, ox, 0, oz + BLOCK / 2, 0, span / BRIDGE_SPAN, 1, 1); bridges.attr('aBld', b, STYLE.bridge, 0, 0, 0); bridges.attr('aSeed', b, 0.5); bridges.color(b, 0xffffff); c.props.push(bridges, b); }
     }
-    // sidewalk trees in leafy districts
-    if (kind === 'residential' || kind === 'park' || kind === 'plaza') {
-      for (const [lx, lz] of [[L0, BLOCK / 2], [L1, BLOCK / 2], [BLOCK / 2, L0], [BLOCK / 2, L1]]) if (rng.chance(0.7)) addTree(c, ox + lx, oz + lz, rng, 0.75);
+    // horizontal street z = oz (runs along x); poles on its +z sidewalk
+    if (isTrain(j)) {
+      const v = viaducts.alloc();
+      if (v >= 0) { viaducts.place(v, ox + BLOCK / 2, 0, oz, 0, 1, 1, 1); viaducts.attr('aBld', v, STYLE.viaduct, 0, 0, 0); viaducts.attr('aSeed', v, 0.3); viaducts.color(v, 0xb8b4c0); c.props.push(viaducts, v); }
+    } else if (!bridgeZ) {
+      const pz = oz + walkZ(j) - 0.45;
+      for (const a of POLE_A) prop(c, poles, ox + a, 0, pz, -Math.PI / 2);
+      if (!isAveZ(j)) { prop(c, wires, ox + POLE_A[0], 0, pz, 0, POLE_A[1] - POLE_A[0], 1, 1); prop(c, wires, ox + POLE_A[1], 0, pz, 0, BLOCK + POLE_A[0] - POLE_A[1], 1, 1); }
+    } else {
+      const span = 2 * (walkZ(j) - 0.9);
+      const b = bridges.alloc();
+      if (b >= 0) { bridges.place(b, ox + BLOCK / 2, 0, oz, Math.PI / 2, span / BRIDGE_SPAN, 1, 1); bridges.attr('aBld', b, STYLE.bridge, 0, 0, 0); bridges.attr('aSeed', b, 0.5); c.props.push(bridges, b); }
     }
     return c;
   }
 
   function addTree(c, x, z, rng, s = 1) {
     const t = trees.alloc(); if (t < 0) return;
-    const sc = s * rng.range(0.8, 1.25);
-    trees.place(t, x, 0, z, rng.range(0, 6.28), sc, sc * rng.range(0.9, 1.2), sc);
-    _c.setHSL(0.28 + rng.range(-0.05, 0.08), 0.5, 0.45 + rng.range(-0.1, 0.1));
-    trees.mesh.setColorAt(t, _c);
+    const sc = s * rng.range(0.85, 1.2);
+    trees.place(t, x, 0, z, rng.range(0, 6.28), sc, sc * rng.range(0.9, 1.15), sc);
+    _c.setHSL(0.3 + rng.range(-0.04, 0.06), 0.35, 0.5 + rng.range(-0.08, 0.08));
+    trees.color(t, _c);
     c.trees.push({ x, z, idx: t, alive: true });
   }
 
-  function addBuilding(c, k, type, x, z, w, d, h, rng) {
-    const id = c.i + ',' + c.j + ',' + k;
-    const arch = ARCH[type];
-    const color = arch.cols[rng.int(0, arch.cols.length - 1)];
-    const round = type === 'round' || type === 'gastank';
-    if (round) { const r = Math.min(w, d); w = r; d = r; }
-    const signRoll = rng.next(), lightRoll = rng.next(), s1 = rng.next();
-    const rec = destroyed.get(id);
-    if (rec) { addRubble(c, rec.x, rec.z, rec.len, rec.wid, rec.yaw, rec.color, rec.hgt); return; }
-    const vol = w * d * h;
-    const maxHp = Math.round(40 + vol * (type === 'gastank' ? 0.05 : 0.08));
-    const b = {
-      id, chunk: c, type, x, z, hx: w / 2, hz: d / 2, rad: w / 2, round, size: Math.max(w, d), height: h, h,
-      hp: maxHp, maxHp, color, score: Math.round(20 + maxHp * 0.3), state: 0, flash: 0, lastFx: 0,
-      pool: bPools[type], idx: -1, light: -1, sign: -1, seed: s1, t: 0, dirX: 0, dirZ: 0, cause: null,
-    };
-    const P = b.pool, i = P.alloc();
-    if (i < 0) return;
-    b.idx = i;
-    P.place(i, x, 0, z, 0, w, h, d);
-    P.color(i, color);
-    P.attr('aBld', i, type === 'gastank' ? 3 : Math.floor(s1 * 3.99), arch.row, 0, 0);
-    P.attr('aSeed', i, s1);
-    if (h > 17 && lightRoll < 0.85) {
-      const l = roofLights.alloc();
-      if (l >= 0) { roofLights.place(l, x, h + 0.5, z, 0, 1, 1, 1); b.light = l; }
-    }
-    if ((type === 'office' || type === 'tower' || type === 'apartment') && signRoll < (type === 'apartment' ? 0.12 : 0.3)) {
-      const sg = signs.alloc();
-      if (sg >= 0) {
-        b.sign = sg;
-        b.signCol = SIGN_COLORS[Math.floor(lightRoll * 977) % SIGN_COLORS.length];
-        placeSign(b);
-        signs.color(sg, b.signCol);
-      }
-    }
-    c.buildings.push(b);
+  function addTank(c, x, z, D, rng) {
+    const b = addBuilding(c, 'gastank', STYLE.tank, x, z, D, D, D * 1.06, 'S', rng);
+    if (b) b.pool.place(b.idx, x, 0, z, 0, D, D, D), b.rest.copy(_m);
   }
 
-  function placeSign(b) {
-    // a neon billboard on the roof, facing the camera (+z side)
-    const top = b.type === 'tower' ? b.height * 0.96 : b.height;
-    const w = Math.min(b.hx * 2 * 0.7, 8);
-    signs.place(b.sign, b.x, top + 1.0, b.z + b.hz * 0.4, 0, w, 1.6, 0.25);
+  function addBuilding(c, type, style, x, z, w, d, h, face, rng) {
+    const id = c.i + ',' + c.j + ',' + (c.nb++);
+    const round = type === 'gastank';
+    if (round) { const r = Math.min(w, d); w = r; d = r; }
+    const tints = style === STYLE.house ? TINTS.house : style === STYLE.glass ? TINTS.glass : style === STYLE.ind ? TINTS.ind : style === STYLE.tank ? TINTS.tank : style === STYLE.shopOffice ? TINTS.office : TINTS.shop;
+    const color = tints[rng.int(0, tints.length - 1)];
+    const s1 = rng.next(), r2 = rng.next(), r3 = rng.next(), r4 = rng.next();
+    const rec = destroyed.get(id);
+    if (rec) { addRubble(c, rec.x, rec.z, rec.len, rec.wid, rec.yaw, rec.color, rec.hgt); return null; }
+    const vol = w * d * h;
+    const maxHp = Math.round(40 + vol * (round ? 0.05 : 0.08));
+    const poolKey = type === 'gastank' ? 'tank' : type === 'house' ? 'house' : type === 'tower' ? 'tower' : 'block';
+    const btype = type === 'block' ? (style === STYLE.ind ? 'warehouse' : style === STYLE.shopOffice ? 'office' : h > 10 ? 'apartment' : 'shop') : type;
+    const b = {
+      id, chunk: c, type: btype, x, z, hx: w / 2, hz: d / 2, rad: w / 2, round, size: Math.max(w, d), height: h, h,
+      hp: maxHp, maxHp, color, score: Math.round(20 + maxHp * 0.3), state: 0, flash: 0, lastFx: 0, face,
+      pool: bPools[poolKey], idx: -1, seed: s1, t: 0, dirX: 0, dirZ: 0, cause: null,
+      rest: new THREE.Matrix4(), att: [], glow: [],
+    };
+    const P = b.pool, i = P.alloc();
+    if (i < 0) return null;
+    b.idx = i;
+    b.rest.copy(P.place(i, x, 0, z, 0, w, h, d));
+    P.color(i, color);
+    P.attr('aBld', i, style, face === 'E' || face === 'W' ? 1 : 0, 0, 0);
+    P.attr('aSeed', i, s1);
+    c.buildings.push(b);
+    if (style <= STYLE.glass) dress(b, style, c.kind, r2, r3, r4, rng);
+    return b;
+  }
+
+  // attach an instance to a building (moves with it when it topples)
+  function attach(b, pool, i) { const m = new THREE.Matrix4(); pool.mesh.getMatrixAt(i, m); b.att.push(pool, i, m); }
+  function sign(b, rect, x, y, z, w, h, d, yaw = 0, mode = 0) {
+    const i = signs.alloc(); if (i < 0) return -1;
+    signs.place(i, x, y, z, yaw, w, h, d);
+    signs.attr('aRect', i, rect[0], rect[1], rect[2], rect[3]);
+    signs.attr('aFx', i, Math.random(), mode);
+    attach(b, signs, i);
+    return i;
+  }
+  // signs, billboards, beacons and roof clutter for shop / office / tower buildings
+  function dress(b, style, kind, r2, r3, r4, rng) {
+    const neon = kind === 'shopping' ? 1 : kind === 'downtown' ? 0.8 : 0.3;
+    const x0 = b.x - b.hx, x1 = b.x + b.hx, z0 = b.z - b.hz, z1 = b.z + b.hz, h = b.height;
+    const buzz = () => (rng.chance(0.12) ? 1 : 0);
+    if (style !== STYLE.glass) {
+      if (b.face === 'S') {
+        if (r2 < 0.95 * neon && b.hx > 1.4) { // horizontal shop sign over the ground floor
+          const k = rng.pick(HSIGN_IDS), w = Math.min(b.hx * 2 - 0.5, 6.4);
+          sign(b, hSignRect(k), b.x, 2.95, z1 + 0.12, w, w / 4 * 0.62, 0.16, 0, buzz());
+          glow(b.glow, b.x, z1 + 0.2, w + 1.5, 5.5, HGLOW[k % 16], 0.42);
+        }
+        if (h > 8.5 && r3 < 0.85 * neon) { // tall flush sign
+          const k = rng.pick(VSIGN_IDS), side = rng.chance(0.5) ? -1 : 1;
+          const sh = Math.min(h - 5.2, 7.5), sx = b.x + side * (b.hx - 0.85);
+          sign(b, vSignRect(k), sx, 4.2, z1 + 0.14, 1.4, sh, 0.18, 0, buzz());
+          glow(b.glow, sx, z1 + 0.2, 3, 8, VGLOW[k % 32], 0.45);
+          // tenant sign stack on the other corner: one small box sign per upper floor
+          if (h > 9.5 && rng.chance(0.6 * neon)) {
+            const tx = b.x - side * (b.hx - 1.1);
+            for (let y = 4.4; y < h - 1.6; y += 3.1) sign(b, hSignRect(rng.pick(HSIGN_IDS)), tx, y, z1 + 0.35, 1.9, 0.75, 0.5, 0, buzz());
+          }
+        }
+      } else if ((b.face === 'E' || b.face === 'W') && h > 7 && r3 < 0.95 * neon) { // blade sign projecting into the street
+        const k = rng.pick(VSIGN_IDS), sx = b.face === 'E' ? x1 + 0.8 : x0 - 0.8, sh = Math.min(h - 4.5, 7);
+        sign(b, vSignRect(k), sx, 3.8, z1 - 0.7, 1.45, sh, 0.2, 0, buzz());
+        glow(b.glow, sx, z1 - 0.6, 3, 7, VGLOW[k % 32], 0.42);
+      } else if (b.face === 'N' && h > 7 && r3 < 0.7 * neon) {
+        const k = rng.pick(VSIGN_IDS), sx = rng.chance(0.5) ? x0 - 0.8 : x1 + 0.8;
+        sign(b, vSignRect(k), sx, 3.8, z0 + 0.7, 1.45, Math.min(h - 4.5, 6.5), 0.2, 0, buzz());
+      }
+      if (b.face !== 'S' && h > 9 && r4 < 0.35 * neon) { // flush sign high on the camera-facing wall
+        const k = rng.pick(VSIGN_IDS);
+        sign(b, vSignRect(k), b.x + (rng.chance(0.5) ? -1 : 1) * (b.hx - 0.85), h - 5.6, z1 + 0.14, 1.3, 4.6, 0.16, 0, buzz());
+      }
+    }
+    // rooftop billboard on a steel frame
+    if (h > 11 && r4 > 1 - 0.5 * neon && b.hx > 2.6) {
+      const w = Math.min(b.hx * 2 * 0.85, 9.5), hh = w / 2, k = rng.int(0, BILLBOARDS - 1);
+      const zf = style === STYLE.glass ? b.z : z1 - 1.6;
+      const top = style === STYLE.glass ? h : h;
+      sign(b, billboardRect(k), b.x, top + 1.5, zf, w, hh, 0.22, 0, buzz() && rng.chance(0.5) ? 1 : 0);
+      const f = bbFrames.alloc();
+      if (f >= 0) { bbFrames.place(f, b.x, top, zf, 0, w, 1, 1); attach(b, bbFrames, f); }
+    } else if (style !== STYLE.glass && b.hx > 3.4 && b.hz > 3 && h > 7 && rng.chance(0.55)) {
+      const sx = rng.chance(0.5) ? -1 : 1, sz = rng.chance(0.5) ? -1 : 1;
+      const k = roofKits.alloc();
+      if (k >= 0) { roofKits.place(k, b.x + sx * (b.hx - 3.3), h, b.z + sz * (b.hz - 2.9), rng.int(0, 1) * Math.PI, 1, 1, 1); attach(b, roofKits, k); }
+    }
+    if (h > 22) { // red aviation beacons on the corners
+      const R = rectUV(...sw('emRed').map((v) => v * 512), 1, 1);
+      const rr = [R[0], R[1], R[0], R[1]];
+      const top = style === STYLE.glass ? h : h;
+      const ins = style === STYLE.glass ? 0.36 : 0.5;
+      for (const [sx, sz] of [[-1, -1], [1, 1]]) sign(b, rr, b.x + sx * b.hx * ins * 2 * 0.95, top, b.z + sz * b.hz * ins * 2 * 0.95, 0.45, 0.45, 0.45, 0, 2);
+    }
   }
 
   function addRubble(c, x, z, len, wid, yaw, color, hgt) {
-    let r = rubble.alloc();
+    const r = rubble.alloc();
     if (r < 0) return;
     rubble.place(r, x, 0, z, yaw, len, hgt, wid);
-    _c.set(color).multiplyScalar(0.5);
-    rubble.mesh.setColorAt(r, _c);
+    _c.set(color).multiplyScalar(0.75);
+    rubble.color(r, _c);
     c.rubble.push(r);
   }
 
+  function releaseAtt(b) {
+    for (let k = 0; k < b.att.length; k += 3) b.att[k].release(b.att[k + 1]);
+    for (let k = 0; k < b.glow.length; k += 2) b.glow[k].release(b.glow[k + 1]);
+    b.att.length = 0; b.glow.length = 0;
+  }
   function freeChunk(c) {
     for (const b of c.buildings) {
       if (b.idx >= 0) { b.pool.release(b.idx); b.pool.attr('aBld', b.idx, 0, 0, 0, 0); }
-      if (b.light >= 0) roofLights.release(b.light);
-      if (b.sign >= 0) signs.release(b.sign);
+      releaseAtt(b);
       b.idx = -1; b.state = 3;
     }
-    for (const [pool, i] of c.props) pool.release(i);
+    for (let k = 0; k < c.props.length; k += 2) c.props[k].release(c.props[k + 1]);
     for (const t of c.trees) if (t.alive) trees.release(t.idx);
     for (const r of c.rubble) rubble.release(r);
   }
@@ -307,7 +475,6 @@ export function createCity() {
   }
 
   // ---------------------------------------------------------------- queries
-  // distance-based overlap: returns penetration depth (>0) and writes the push normal into _n
   const _n = { x: 0, z: 0 };
   function pen(b, x, z, r) {
     if (b.round) {
@@ -323,18 +490,15 @@ export function createCity() {
       if (d2 >= r * r) return 0;
       const d = Math.sqrt(d2); _n.x = dx / d; _n.z = dz / d; return r - d;
     }
-    // centre inside the box: push out along the shallowest axis
     const ex = b.hx - Math.abs(lx), ez = b.hz - Math.abs(lz);
     if (ex < ez) { _n.x = lx < 0 ? -1 : 1; _n.z = 0; return ex + r; }
     _n.x = 0; _n.z = lz < 0 ? -1 : 1; return ez + r;
   }
   function chunkAt(x, z) { return chunks.get(ckey(Math.floor(x / BLOCK), Math.floor(z / BLOCK))); }
-  // true if a circle can touch the buildable interior of its own block (fast reject in streets)
   function nearLots(x, z, r) {
     const lx = x - Math.floor(x / BLOCK) * BLOCK, lz = z - Math.floor(z / BLOCK) * BLOCK;
     return lx > LOT0 - r && lx < LOT1 + r && lz > LOT0 - r && lz < LOT1 + r;
   }
-  // visit standing buildings in chunks overlapping a box
   function eachIn(x0, z0, x1, z1, fn) {
     const i0 = Math.floor(x0 / BLOCK), i1 = Math.floor(x1 / BLOCK), j0 = Math.floor(z0 / BLOCK), j1 = Math.floor(z1 / BLOCK);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
@@ -347,7 +511,7 @@ export function createCity() {
 
   function resolveCircle(ent, r) {
     if (!ent || ent.air || ent.flying) return;
-    if (r <= 6) {
+    if (r <= 5) {
       if (!nearLots(ent.x, ent.z, r)) return;
       const c = chunkAt(ent.x, ent.z);
       if (!c) return;
@@ -399,7 +563,7 @@ export function createCity() {
       const dx = t.x - p.x, dz = t.z - p.z;
       if (dx * dx + dz * dz < (r + 0.6) * (r + 0.6)) {
         t.alive = false; trees.release(t.idx);
-        G.fx?.debris?.(t.x, 2, t.z, 4, 0x2f6a3a); G.fx?.dust?.(t.x, t.z, 1.5);
+        G.fx?.debris?.(t.x, 2, t.z, 4, 0x2c4a30); G.fx?.dust?.(t.x, t.z, 1.5);
       }
     }
     for (const car of carList) {
@@ -437,7 +601,6 @@ export function createCity() {
     G.events.emit('buildingHit', b, dmg, cause);
     if (cause !== 'player' && b.lastFx < G.time - 0.12 && fxBudget-- > 0) {
       b.lastFx = G.time;
-      // spark where the blow lands on the facade
       let hx = ox, hz = oz;
       if (!b.round) { hx = Math.max(b.x - b.hx, Math.min(b.x + b.hx, ox)); hz = Math.max(b.z - b.hz, Math.min(b.z + b.hz, oz)); }
       else { const dx = ox - b.x, dz = oz - b.z, l = Math.hypot(dx, dz) || 1; hx = b.x + dx / l * b.rad; hz = b.z + dz / l * b.rad; }
@@ -459,7 +622,6 @@ export function createCity() {
     if (!(dmg > 0) || !(r > 0)) return;
     if (ox === undefined) { ox = x; oz = z; }
     eachIn(x - r, z - r, x + r, z + r, (b) => { if (pen(b, x, z, r) > 0) hitBuilding(b, dmg, ox, oz, 'blast'); });
-    // cars caught in the blast cook off
     for (const car of carList) {
       if (!car.alive) continue;
       const dx = car.x - x, dz = car.z - z;
@@ -482,16 +644,16 @@ export function createCity() {
     let dx = b.x - ox, dz = b.z - oz, l = Math.hypot(dx, dz);
     if (l < 0.5) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); l = 1; }
     dx /= l; dz /= l;
-    // snap to the dominant axis a bit so rubble lines up with streets (reads better)
     b.dirX = dx; b.dirZ = dz;
     b.ext = b.round ? b.rad : b.hx * Math.abs(dx) + b.hz * Math.abs(dz);
     b.side = b.round ? b.rad * 2 : (Math.abs(dx) > Math.abs(dz) ? b.hz * 2 : b.hx * 2);
     b.dur = b.type === 'gastank' ? 0.35 : 0.75 + Math.min(0.35, b.height / 120);
-    if (b.light >= 0) { roofLights.release(b.light); b.light = -1; }
-    if (b.sign >= 0) { signs.release(b.sign); b.sign = -1; }
+    // signs die as the power goes; ground glows go out
+    for (let k = 0; k < b.att.length; k += 3) if (b.att[k] === signs) signs.attr('aFx', b.att[k + 1], 0, 3);
+    for (let k = 0; k < b.glow.length; k += 2) b.glow[k].release(b.glow[k + 1]);
+    b.glow.length = 0;
     falling.push(b);
     G.events.emit('buildingDown', b, { x: dx, z: dz }, cause);
-    // loot
     const pk = G.pickups;
     if (pk?.drop) {
       const n = 1 + Math.min(5, Math.floor(b.maxHp / 110));
@@ -505,11 +667,11 @@ export function createCity() {
   function animateFall(b, dt) {
     b.t += dt;
     const k = Math.min(1, b.t / b.dur);
-    if (b.idx < 0) { b.state = 2; return true; }
+    if (b.idx < 0) { b.state = 2; releaseAtt(b); return true; }
     const P = b.pool;
     if (b.type === 'gastank') { // swells, then bursts
-      const s = 1 + k * 0.12;
-      P.place(b.idx, b.x, 0, b.z, 0, b.rad * 2 * s, b.height * (1 - k * 0.3), b.rad * 2 * s);
+      const s = 1 + k * 0.12, D = b.rad * 2;
+      P.place(b.idx, b.x, 0, b.z, 0, D * s, D * (1 - k * 0.3), D * s);
       b.flash = 1; setDamageLook(b);
       if (k >= 1) { burstTank(b); return true; }
       return false;
@@ -518,12 +680,13 @@ export function createCity() {
     const px = b.x + b.dirX * b.ext, pz = b.z + b.dirZ * b.ext;
     _ax.set(b.dirZ, 0, -b.dirX);
     _q.setFromAxisAngle(_ax, ang);
-    // M = T(pivot) R T(centre - pivot) S, with a little sink as it goes
-    _m.compose(_p.set(0, 0, 0), _q, _s.set(1, 1, 1));
-    _v.set(b.x - px, 0, b.z - pz).applyQuaternion(_q);
     const sink = k * Math.min(1.5, b.side * 0.2);
-    _m2.compose(_p.set(px + _v.x, -sink, pz + _v.z), _q, _s.set(b.hx * 2, b.height, b.hz * 2));
-    P.matrix(b.idx, _m2);
+    // F = T(pivot - sink) R T(-pivot); every attached instance = F * rest
+    _F.makeTranslation(-px, 0, -pz);
+    _T.makeRotationFromQuaternion(_q); _F.premultiply(_T);
+    _T.makeTranslation(px, -sink, pz); _F.premultiply(_T);
+    P.matrix(b.idx, _m2.multiplyMatrices(_F, b.rest));
+    for (let n = 0; n < b.att.length; n += 3) b.att[n].matrix(b.att[n + 1], _m2.multiplyMatrices(_F, b.att[n + 2]));
     if (k >= 1) { land(b, px, pz); return true; }
     return false;
   }
@@ -534,19 +697,16 @@ export function createCity() {
     const ex = px + b.dirX * len, ez = pz + b.dirZ * len;
     const cx = (px + ex) / 2, cz = (pz + ez) / 2;
     b.pool.release(b.idx); b.pool.attr('aBld', b.idx, 0, 0, 0, 0); b.idx = -1;
-    const hgt = Math.min(1.5, 0.6 + wid * 0.08);
+    releaseAtt(b);
+    const hgt = Math.min(1.6, 0.7 + wid * 0.08);
     const rec = { x: cx, z: cz, len: len * 0.95, wid: wid * 1.05, yaw: yawOf(b.dirX, b.dirZ), color: b.color, hgt };
     destroyed.set(b.id, rec);
-    // footprint rubble too
     const c = b.chunk && chunks.get(ckey(b.chunk.i, b.chunk.j)) === b.chunk ? b.chunk : chunkAt(cx, cz);
     if (c) addRubble(c, rec.x, rec.z, rec.len, rec.wid, rec.yaw, rec.color, rec.hgt);
-    // crush what's underneath (structures:false so it does not loop back into the city)
     const dmg = 30 + b.height * 2.5;
     if (G.enemies && G.player) hitLine(px, pz, ex, ez, wid / 2, dmg, { structures: false, knock: 1.6, ox: px, oz: pz, noCrit: true, crush: true });
-    // dominoes: neighbours along the landing footprint take a heavy blow away from this building
     damageSegment(px, pz, ex, ez, wid / 2 - 0.5, 40 + b.height * 4.5, 'domino', b);
     for (const car of carList) if (car.alive && segDist(car.x, car.z, px, pz, ex, ez) < wid / 2 + 1) wreckCar(car, false);
-    // impact juice
     const fx = G.fx;
     if (fx) {
       const steps = Math.min(6, 2 + Math.floor(len / 8));
@@ -560,6 +720,7 @@ export function createCity() {
   function burstTank(b) {
     b.state = 2;
     b.pool.release(b.idx); b.pool.attr('aBld', b.idx, 0, 0, 0, 0); b.idx = -1;
+    releaseAtt(b);
     const rec = { x: b.x, z: b.z, len: b.rad * 2, wid: b.rad * 2, yaw: 0, color: 0x3a3634, hgt: 1.4 };
     destroyed.set(b.id, rec);
     const c = b.chunk && chunks.get(ckey(b.chunk.i, b.chunk.j)) === b.chunk ? b.chunk : chunkAt(b.x, b.z);
@@ -571,60 +732,86 @@ export function createCity() {
     damageCircle(b.x, b.z, R, 90, b.x, b.z);
   }
 
-  // ---------------------------------------------------------------- cars
+  // ---------------------------------------------------------------- cars (left-hand traffic)
   function spawnCar(car, near) {
     const p = G.player, px = p ? p.x : 0, pz = p ? p.z : 0;
     car.axis = Math.random() < 0.5 ? 0 : 1;
     const dir = Math.random() < 0.5 ? 1 : -1;
     car.dir = dir;
-    car.speed = 7 + Math.random() * 7;
-    // lane: right-hand traffic, 2.4 m from the centre line
-    const road = Math.round(((car.axis === 0 ? pz : px) + (Math.random() - 0.5) * 140) / BLOCK) * BLOCK;
-    const lane = road + (car.axis === 0 ? dir * 2.4 : -dir * 2.4);
+    car.speed = 7 + Math.random() * 6;
+    const line = Math.round(((car.axis === 0 ? pz : px) + (Math.random() - 0.5) * 140) / BLOCK);
+    const ave = car.axis === 0 ? isAveZ(line) : isAveX(line);
+    const off = ave ? (Math.random() < 0.5 ? 1.95 : 4.0) : 1.8;
+    const road = line * BLOCK;
+    const lane = car.axis === 0 ? road - dir * off : road + dir * off;
     const along = (car.axis === 0 ? px : pz) + (near ? (Math.random() - 0.5) * 160 : -dir * (70 + Math.random() * 30));
     if (car.axis === 0) { car.x = along; car.z = lane; } else { car.x = lane; car.z = along; }
     car.alive = true;
   }
+  function freeCar(car) {
+    if (car.idx >= 0) car.pool.release(car.idx);
+    if (car.li >= 0) beams.release(car.li);
+    car.idx = car.li = -1;
+  }
   function wreckCar(car, stomp) {
     if (!car.alive) return;
     car.alive = false; car.respawn = 2 + Math.random() * 4;
-    cars.release(car.idx); carLights.release(car.li);
+    freeCar(car);
     G.fx?.explode?.(car.x, car.z, stomp ? 2.2 : 2.8, 'player');
     if (G.enemies && G.player) hitLine(car.x - 0.01, car.z, car.x + 0.01, car.z, 3.5, 14, { structures: false, ox: car.x, oz: car.z, noCrit: true });
     if (Math.random() < 0.5) G.pickups?.drop?.('gold', car.x, car.z, 1);
   }
   function initCars() {
-    for (const c of carList) { if (c.alive) { cars.release(c.idx); carLights.release(c.li); } }
+    for (const c of carList) freeCar(c);
     carList.length = 0;
-    for (let n = 0; n < 34; n++) {
-      const car = { idx: -1, li: -1, alive: false, respawn: 0 };
-      spawnCar(car, true);
-      car.alive = false; car.respawn = 0;
-      carList.push(car);
-    }
+    for (let n = 0; n < 30; n++) carList.push({ idx: -1, li: -1, alive: false, respawn: 0, started: false, pool: sedans, scale: 1 });
   }
   function updateCars(dt) {
     const p = G.player, px = p ? p.x : 0, pz = p ? p.z : 0;
     for (const car of carList) {
       if (!car.alive) {
         car.respawn -= dt;
-        if (car.respawn <= 0) {
-          spawnCar(car, car.idx < 0 && car.li < 0 && !car.started);
-          car.started = true;
-          car.idx = cars.alloc(); car.li = carLights.alloc();
-          if (car.idx < 0 || car.li < 0) { car.alive = false; car.respawn = 5; if (car.idx >= 0) cars.release(car.idx); if (car.li >= 0) carLights.release(car.li); car.idx = car.li = -1; continue; }
-          cars.color(car.idx, CAR_COLORS[(Math.random() * CAR_COLORS.length) | 0]);
-        } else continue;
+        if (car.respawn > 0) continue;
+        spawnCar(car, !car.started);
+        car.started = true;
+        const van = Math.random() < 0.4;
+        car.pool = van ? vans : sedans;
+        const v = van ? CAR_VAN[(Math.random() * CAR_VAN.length) | 0] : CAR_SEDAN[(Math.random() * CAR_SEDAN.length) | 0];
+        car.scale = v === 3 || v === 4 || v === 7 ? 0.84 : 1;
+        car.idx = car.pool.alloc(); car.li = beams.alloc();
+        if (car.idx < 0 || car.li < 0) { freeCar(car); car.alive = false; car.respawn = 5; continue; }
+        car.pool.attr('aOff', car.idx, ((v % 11) * 32) / 512, (Math.floor(v / 11) * 16) / 512);
       }
-      const v = car.speed * car.dir * dt;
-      if (car.axis === 0) car.x += v; else car.z += v;
+      const mv = car.speed * car.dir * dt;
+      if (car.axis === 0) car.x += mv; else car.z += mv;
       const dx = car.x - px, dz = car.z - pz;
-      if (dx * dx + dz * dz > 125 * 125) { cars.release(car.idx); carLights.release(car.li); car.idx = car.li = -1; car.alive = false; car.respawn = Math.random() * 1.5; continue; }
+      if (dx * dx + dz * dz > 125 * 125) { freeCar(car); car.alive = false; car.respawn = Math.random() * 1.5; continue; }
       const yaw = car.axis === 0 ? (car.dir > 0 ? 0 : Math.PI) : (car.dir > 0 ? -Math.PI / 2 : Math.PI / 2);
-      cars.place(car.idx, car.x, 0, car.z, yaw, 1, 1, 1);
-      carLights.place(car.li, car.x, 0, car.z, yaw, 1, 1, 1);
+      car.pool.place(car.idx, car.x, 0, car.z, yaw, car.scale, car.scale, car.scale);
+      beams.place(car.li, car.x, 0, car.z, yaw, 1, 1, 1);
     }
   }
+
+  // ---------------------------------------------------------------- elevated train
+  function updateTrain(dt) {
+    const p = G.player; if (!p) return;
+    if (!train.on) {
+      train.wait -= dt;
+      if (train.wait > 0) return;
+      const j = Math.round(p.z / BLOCK);
+      let line = null;
+      for (let d = 0; d <= 3 && line === null; d++) for (const s of [1, -1]) if (line === null && isTrain(j + d * s)) line = j + d * s;
+      if (line === null) { train.wait = 3; return; }
+      train.on = true; train.dir = Math.random() < 0.5 ? 1 : -1;
+      train.z = line * BLOCK + (train.dir > 0 ? 1.9 : -1.9);
+      train.x = p.x - train.dir * 150;
+      for (let k = 0; k < 4; k++) train.idx[k] = trainCars.alloc();
+    }
+    train.x += train.dir * 24 * dt;
+    for (let k = 0; k < 4; k++) if (train.idx[k] >= 0) trainCars.place(train.idx[k], train.x - train.dir * k * 18.6, TRAIN_Y + 1.3, train.z, 0, 1, 1, 1);
+    if ((train.x - p.x) * train.dir > 220) { endTrain(); train.wait = 8 + Math.random() * 12; }
+  }
+  function endTrain() { for (let k = 0; k < 4; k++) { if (train.idx[k] >= 0) trainCars.release(train.idx[k]); train.idx[k] = -1; } train.on = false; }
 
   // ---------------------------------------------------------------- per frame
   const _sv = new THREE.Vector3(), _db = new THREE.Vector2();
@@ -632,11 +819,13 @@ export function createCity() {
     const p = G.player, u = uniforms.uCut.value;
     if (!p || !G.camera || !G.renderer) { u.z = 0; return; }
     G.renderer.getDrawingBufferSize(_db);
+    // the scene renders into look.js's low-res target, so gl_FragCoord is in low-res pixels
+    const tw = G.look?.lowW || _db.x, th = G.look?.lowH || _db.y;
     _sv.set(p.x, 3, p.z).applyMatrix4(G.camera.matrixWorldInverse);
     const depth = -_sv.z;
     _sv.set(p.x, 3, p.z).project(G.camera);
-    u.x = (_sv.x * 0.5 + 0.5) * _db.x; u.y = (_sv.y * 0.5 + 0.5) * _db.y;
-    u.z = _db.y * 0.13 * Math.max(1, (p.r || 2) / 2); u.w = depth - 3;
+    u.x = (_sv.x * 0.5 + 0.5) * tw; u.y = (_sv.y * 0.5 + 0.5) * th;
+    u.z = th * 0.13 * Math.max(1, (p.r || 2) / 2); u.w = depth - 3;
   }
 
   const city = {
@@ -646,7 +835,7 @@ export function createCity() {
       uniforms.uTime.value += dt;
       stream(false);
       const p = G.player;
-      if (p && !contactCalled && !p.dead) { // fallback when the player module does not call playerContact
+      if (p && !contactCalled && !p.dead) {
         const s = playerContact(p, dt);
         if (s < 1) { p.x -= (p.vx || 0) * dt * (1 - s); p.z -= (p.vz || 0) * dt * (1 - s); }
       }
@@ -659,8 +848,7 @@ export function createCity() {
         if (b.flash <= 0) hot.splice(i, 1);
       }
       updateCars(dt);
-      // aviation lights blink together
-      roofLights.mesh.material.color.setRGB(Math.sin(uniforms.uTime.value * 3) > 0.2 ? 1 : 0.18, 0.08, 0.06);
+      updateTrain(dt);
       if (p) ground.position.set(Math.round(p.x), 0, Math.round(p.z));
       updateCutout();
       for (const pl of allPools) pl.commit();
@@ -668,23 +856,29 @@ export function createCity() {
     resolveCircle, playerContact, blocksShot, damageCircle,
     damageSegment(ax, az, bx, bz, w, dmg) { damageSegment(ax, az, bx, bz, w, dmg, 'beam', null); },
     buildingsNear,
+    kindAt: (i, j) => district(i, j), // debug / tests
+    isTrain,
     reset(s) {
       seed = (s ?? ((G.rng ? G.rng.next() : Math.random()) * 1e6)) | 0;
+      setGrid(seed);
+      const gq = uniforms.uGrid.value;
+      gq.set(((seed % 3) + 3) % 3, (((seed >> 2) % 3) + 3) % 3, 0, 0);
       for (const c of chunks.values()) freeChunk(c);
       chunks.clear(); destroyed.clear(); falling.length = 0; hot.length = 0;
+      endTrain(); train.wait = 3;
       for (const pl of allPools) { pl.clear(); pl.mesh.count = 0; }
-      for (const pool of Object.values(bPools)) pool.attrs.aBld.array.fill(0);
-      carList.length = 0; initCars();
+      for (const pool of [...Object.values(bPools), viaducts, bridges]) pool.attrs.aBld.array.fill(0);
+      for (const c of carList) { c.idx = c.li = -1; }
+      initCars();
       centerI = centerJ = 1e9;
       stream(true);
       ground.position.set(0, 0, 0);
       for (const pl of allPools) { pl.dirty = true; pl.commit(); }
     },
-    // debug / tests
     stats() {
       let standing = 0, total = 0;
       for (const c of chunks.values()) for (const b of c.buildings) { total++; if (b.state === 0) standing++; }
-      return { chunks: chunks.size, buildings: total, standing, falling: falling.length, destroyed: destroyed.size, cars: carList.filter((c) => c.alive).length };
+      return { calls: allPools.filter((p) => p.mesh.count > 0).length + 1, chunks: chunks.size, buildings: total, standing, falling: falling.length, destroyed: destroyed.size, cars: carList.filter((c) => c.alive).length, train: train.on };
     },
   };
   G.city = city;

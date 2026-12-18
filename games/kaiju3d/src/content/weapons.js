@@ -86,9 +86,10 @@ class FxKind {
       this.yaw[i] += this.vyaw[i] * dt;
       const k = t / this.dur[i];
       const md = this.mode[i];
-      let e = 1 - (1 - k) * (1 - k) * (1 - k), f = 1;
+      const kq = Math.ceil(k * 4) / 4; // PS1 style: grow and fade in 4 hard steps
+      let e = 1 - (1 - kq) * (1 - kq) * (1 - kq), f = 1;
       if (md === MODE_POP) { e = k < 0.15 ? 1 - (1 - k / 0.15) ** 3 : k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1; }
-      if (md === MODE_FADE) f = (1 - k) * (1 - k * 0.3);
+      if (md === MODE_FADE) f = Math.ceil((1 - k) * 4) / 4;
       const sx = md === MODE_POP ? this.sx1[i] * e : this.sx0[i] + (this.sx1[i] - this.sx0[i]) * e;
       const sy = md === MODE_POP ? this.sy1[i] * e : this.sy0[i] + (this.sy1[i] - this.sy0[i]) * e;
       const sz = md === MODE_POP ? this.sz1[i] * e : this.sz0[i] + (this.sz1[i] - this.sz0[i]) * e;
@@ -116,9 +117,9 @@ const kind = (geo, cap, o) => { const k = new FxKind(geo, cap, o); KINDS.push(k)
 const arcCache = new Map();
 
 export const WFX = {
-  ring: kind(flat(new THREE.RingGeometry(0.86, 1, 48)), 160),
-  thick: kind(flat(new THREE.RingGeometry(0.6, 1, 40)), 80),
-  disc: kind(flat(new THREE.CircleGeometry(1, 36)), 120),
+  ring: kind(flat(new THREE.RingGeometry(0.86, 1, 14)), 160),
+  thick: kind(flat(new THREE.RingGeometry(0.6, 1, 14)), 80),
+  disc: kind(flat(new THREE.CircleGeometry(1, 12)), 120),
   beam: kind(new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0, 0), 220),
   puff: kind(new THREE.IcosahedronGeometry(1, 0), 400),
   spike: kind(new THREE.ConeGeometry(0.7, 1, 5).translate(0, 0.5, 0), 160, { additive: false, emissive: 0x401800 }),
@@ -127,7 +128,7 @@ export const WFX = {
   arc(spread, inner = 0.55) {
     const key = Math.round(spread * 20) + ':' + Math.round(inner * 20);
     let k = arcCache.get(key);
-    if (!k) { k = kind(flat(new THREE.RingGeometry(inner, 1, 28, 1, -spread / 2, spread)), 64); arcCache.set(key, k); }
+    if (!k) { k = kind(flat(new THREE.RingGeometry(inner, 1, 10, 1, -spread / 2, spread)), 64); arcCache.set(key, k); }
     return k;
   },
   // jagged lightning bolt made of beam segments
@@ -192,11 +193,11 @@ export function clearWeaponFx() { for (const k of KINDS) k.clear(); trailT = 0; 
 // shot looks
 // ---------------------------------------------------------------------------
 registerLook('plasma', [
-  { geo: new THREE.IcosahedronGeometry(0.55, 1), color: 0xb8ffd0, emissive: 0x40ff80 },
+  { geo: new THREE.IcosahedronGeometry(0.55, 0), color: 0xb8ffd0, emissive: 0x40ff80 },
   { geo: new THREE.IcosahedronGeometry(0.85, 0), color: 0x30c060, emissive: 0x108030, scale: [1.3, 0.8, 0.8] },
 ], 200);
 registerLook('nova', [
-  { geo: new THREE.IcosahedronGeometry(0.8, 1), color: 0xfff0ff, emissive: 0xff60ff },
+  { geo: new THREE.IcosahedronGeometry(0.8, 0), color: 0xfff0ff, emissive: 0xff60ff },
   { geo: new THREE.IcosahedronGeometry(1.2, 0), color: 0x9040ff, emissive: 0x6020c0, scale: [1.4, 0.9, 0.9] },
 ], 200);
 registerLook('spine', [{ geo: new THREE.ConeGeometry(0.16, 1.5, 4).rotateZ(-Math.PI / 2), color: 0xfff2d0, emissive: 0x806040 }], 400);
@@ -758,7 +759,7 @@ weapon({
 // 11. Spore Mines (area, poison)
 // ---------------------------------------------------------------------------
 const mineModel = lazyModel([
-  { geo: new THREE.SphereGeometry(0.55, 7, 5), color: 0x9050c0, emissive: 0x401060 },
+  { geo: new THREE.SphereGeometry(0.55, 5, 3), color: 0x9050c0, emissive: 0x401060 },
   { geo: new THREE.IcosahedronGeometry(0.75, 0).scale(1, 0.5, 1), color: 0xd0ff60, emissive: 0x70a020, pos: [0, -0.1, 0] },
 ], 80);
 weapon({
