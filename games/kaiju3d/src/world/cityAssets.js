@@ -351,7 +351,7 @@ export function makeGlowMaterial() {
 // ---------------------------------------------------------------- geometry helpers
 const FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
 // faces: string swatch name for all, or { px: rect|swatch, ..., rest: swatch } with rect = [x,y,w,h] atlas px
-function bx(w, h, d, x = 0, y = 0, z = 0, faces = 'grey') {
+export function bx(w, h, d, x = 0, y = 0, z = 0, faces = 'grey') {
   const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
   g.translate(x, y + h / 2, z);
   const uv = g.attributes.uv;
@@ -365,7 +365,7 @@ function bx(w, h, d, x = 0, y = 0, z = 0, faces = 'grey') {
   }
   return g;
 }
-function cyl(rt, rb, h, seg, x = 0, y = 0, z = 0, side = 'grey', cap = null) {
+export function cyl(rt, rb, h, seg, x = 0, y = 0, z = 0, side = 'grey', cap = null) {
   const g = new THREE.CylinderGeometry(rt, rb, h, seg).toNonIndexed();
   g.translate(x, y + h / 2, z);
   const uv = g.attributes.uv;
@@ -378,14 +378,14 @@ function cyl(rt, rb, h, seg, x = 0, y = 0, z = 0, side = 'grey', cap = null) {
   }
   return g;
 }
-function paint(g, swName) { // whole geometry -> one swatch
+export function paint(g, swName) { // whole geometry -> one swatch
   g = g.index ? g.toNonIndexed() : g;
   if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
   const s = sw(swName), uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, s[0], s[1]);
   return g;
 }
-function M(list) {
+export function M(list) {
   return mergeGeometries(list.map((g) => {
     g = g.index ? g.toNonIndexed() : g;
     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
@@ -636,4 +636,65 @@ export function glowGeometry() {
   for (let i = 0; i < p.count; i++) { const k = Math.pow(Math.max(0, 1 - p.getZ(i)), 1.6) * (1 - Math.abs(p.getX(i)) * 0.8); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = k; }
   n.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return n;
+}
+
+// ---------------------------------------------------------------- water (harbour basins, canals)
+// Unit quad on the XZ plane, scaled per instance to a water rectangle. Unlit night water:
+// stepped ripple bands, neon reflection streaks running toward the camera, a foam line at the quay.
+export function waterGeometry() { const g = new THREE.PlaneGeometry(1, 1, 2, 2); g.rotateX(-Math.PI / 2); return g; }
+export function makeWaterMaterial(uniforms) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTime = uniforms.uTime;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec4 vQ;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vec4 wq = modelMatrix * instanceMatrix * vec4(position, 1.0); vWP = wq.xyz;
+vQ = vec4(position.xz + 0.5, length(instanceMatrix[0].xyz), length(instanceMatrix[2].xyz));`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uTime; varying vec3 vWP; varying vec4 vQ;
+float wh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec2 p = (floor(vWP.xz * 4.0) + 0.5) / 4.0;            // 25 cm texels
+  float t = floor(uTime * 6.0) / 6.0;                     // stepped animation
+  vec3 col = vec3(0.025, 0.06, 0.1);
+  float band = sin(p.y * 1.7 + sin(p.x * 0.31 + t * 0.9) * 1.6 + t * 1.3);
+  col += vec3(0.02, 0.05, 0.07) * step(0.55, band);
+  col -= vec3(0.012, 0.02, 0.03) * step(band, -0.7);
+  // neon reflections: columns of colour broken by the ripples
+  float cx = floor(p.x / 2.0), hc = wh(vec2(cx, floor(vWP.z / 40.0)));
+  float streak = step(0.72, hc) * step(0.25, fract(p.y * 0.7 + band * 0.25 + hc * 7.0)) * step(abs(fract(p.x / 2.0) - 0.5), 0.18 + 0.1 * band);
+  vec3 neon = hc > 0.9 ? vec3(1.0, 0.18, 0.53) : hc > 0.82 ? vec3(0.18, 0.9, 1.0) : vec3(1.0, 0.68, 0.26);
+  col += neon * streak * 0.32;
+  // sparkle
+  col += vec3(0.35, 0.45, 0.5) * step(0.985, wh(p * 3.1 + t));
+  // foam along the quay
+  vec2 m = min(vQ.xy, 1.0 - vQ.xy) * vQ.zw;
+  float e = min(m.x, m.y);
+  col = mix(col, vec3(0.32, 0.4, 0.46), step(e, 0.35 + 0.2 * step(0.5, wh(p + t))) * 0.7);
+  diffuseColor.rgb = col;
+}`);
+  };
+  mat.customProgramCacheKey = () => 'kaiju-water-v1';
+  return mat;
+}
+// quay wall / pier plank / bollard: plain unit box painted white (tinted per instance)
+export function unitBoxGeometry() { return M([bx(1, 1, 1, 0, 0, 0, 'white')]); }
+// small moored boat, bow toward +x (about 7 x 2.6 m); tinted per instance
+export function boatGeometry() {
+  const hullS = new THREE.Shape();
+  hullS.moveTo(-3.4, -1.25); hullS.lineTo(2.2, -1.25); hullS.lineTo(3.6, 0); hullS.lineTo(2.2, 1.25); hullS.lineTo(-3.4, 1.25); hullS.lineTo(-3.4, -1.25);
+  const hull = new THREE.ExtrudeGeometry(hullS, { depth: 1.1, bevelEnabled: false });
+  hull.rotateX(-Math.PI / 2); hull.translate(0, -0.2, 0);
+  return M([
+    paint(hull, 'hull'),
+    bx(6.4, 0.25, 2.3, -0.3, 0.85, 0, 'boatWhite'),
+    bx(2.4, 1.5, 1.8, -1.2, 1.1, 0, { rest: 'boatWhite', px: 'glass', pz: [288, 448, 16, 16], nz: [288, 448, 16, 16] }),
+    bx(2.6, 0.18, 2.0, -1.2, 2.6, 0, 'boatRed'),
+    bx(0.12, 1.6, 0.12, -1.8, 2.75, 0, 'steelD'),
+    bx(0.3, 0.3, 0.3, -1.8, 4.3, 0, 'emRed'),
+    bx(0.25, 0.25, 0.25, 3.0, 1.1, 0, 'emWhite'),
+  ]);
 }

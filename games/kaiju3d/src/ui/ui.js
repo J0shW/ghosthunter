@@ -190,6 +190,7 @@ export function createUI(startRun) {
   let hpLagV = 1, wKey = '', iKey = '', slowT = 0;
   let xpAcc = 0, xpAccT = 0, xpFlashT = 0, lvUpT = 0;
   const bossPool = [], arrowPool = [], crateArrows = [];
+  let lmArrow = null;
 
   function bossEl(i) {
     if (!bossPool[i]) {
@@ -340,6 +341,15 @@ export function createUI(startRun) {
       placeArrow(crateArrowEl(c++), pk.x, 1, pk.z, p);
     }
     for (let j = c; j < crateArrows.length; j++) setClass(crateArrows[j], 'hide', true);
+    // nearest standing landmark within range
+    if (!lmArrow) { lmArrow = el('div', 'barrow lm', `<div class="tri"></div>${img(glyphIcon('antenna', '#ff5ad0'))}`); H.arrows.appendChild(lmArrow); }
+    const lms = G.city?.landmarks || [];
+    let best = null, bd = 130 * 130;
+    for (let j = 0; j < lms.length; j++) {
+      const m = lms[j]; if (m.state !== 'up') continue;
+      const d = (m.x - p.x) ** 2 + (m.z - p.z) ** 2; if (d < bd) { bd = d; best = m; }
+    }
+    if (best) placeArrow(lmArrow, best.x, 4, best.z, p); else setClass(lmArrow, 'hide', true);
   }
 
   // joystick visual
@@ -467,6 +477,15 @@ export function createUI(startRun) {
     if (!G.run || G.state !== 'play') return;
     lowerThird('SUPPLY DROP: CRATE ON THE GROUND', '補給物資 ・ 回収せよ', 'SUPPLY', 'supply', glyphIcon('crate', '#ffd400'));
     news('SUPPLY CRATE SIGHTED. FOLLOW THE YELLOW MARKER', '補給物資', true);
+  });
+  ev.on('landmarkSpotted', (lm) => {
+    if (!G.run || G.state !== 'play') return;
+    lowerThird(`LANDMARK: ${(lm?.name || 'TARGET').toUpperCase()}`, `${lm?.ja || '名所'} ・ 破壊せよ`, 'BONUS', 'evo', glyphIcon('antenna', '#ff5ad0'));
+  });
+  ev.on('landmarkBuff', (kind, secs) => {
+    if (!G.run || G.state !== 'play') return;
+    if (kind === 'power') lowerThird(`SUPERCHARGED ${Math.round(secs)}S`, '過充電', 'POWER', 'good', glyphIcon('bolt', '#ffd400'));
+    else if (kind === 'blessing') lowerThird(`BLESSED ${Math.round(secs)}S`, '加護', 'SHRINE', 'good', glyphIcon('shield', '#f4f1e8'));
   });
   ev.on('weaponEvolved', (from, into) => {
     const d = WEAPON_DEFS[into];

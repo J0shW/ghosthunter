@@ -12,10 +12,20 @@
 //   damageSegment(ax, az, bx, bz, w, dmg)
 //   buildingsNear(x, z, r) -> []       standing buildings
 //   reset(seed)
+//   terrainAt(x, z) -> 'water' | 'land'   harbour basins (3x3-block groups) and canal rows are water
+//   speedFactor(ent) -> 0.75 wading, 1.35 KRAKA swimming, 1 on land / airborne
+//   landmarks                          live landmark list (see landmarks.js); landmarkBuffs {power, blessing} s left
+//   debugSpawnLandmark(kind, x, z)     test hook; kinds: tower wheel power refinery cat pagoda stadium
+// Water: ground units are pushed out of water by resolveCircle (the player is not); playerContact
+// returns 0.75 for a wading kaiju. KRAKA's swim boost is a stats source 'terrain:water'
+// {moveSpeed +35%, regen +3/s} added on entering water and removed on leaving (the player module
+// clamps playerContact's return to <= 1). Emits 'playerWater' (inWater) on enter/exit.
+// Landmarks are building records with b.lm set (type 'landmark'): they collide, give cover and take
+// damage through the normal calls; body contact does 30% damage to them.
 // Building objects: { x, z, hx, hz, size, height (= h), hp, maxHp, type, color, score, round }.
 // Events: 'buildingHit' (b, amount, cause), 'buildingDown' (b, dir{x,z}, cause).
 // Lighting / fog / background are set by look.js applyLighting() (lead); this file sets none.
-// Draw calls: ~23 (4 building shapes, viaduct, foot bridges, rubble, signs, glows, roof kit,
+// Draw calls: ~26 + 1-2 per landmark in view (4 building shapes, water, quay/pier slabs, boats, viaduct, foot bridges, rubble, signs, glows, roof kit,
 // billboard frames, poles, wires, trees, shrines, vending, lanterns, cars x2, beams, train, ground).
 
 import * as THREE from 'three';
@@ -29,7 +39,11 @@ import {
   buildingGeometries, viaductGeometry, pedBridgeGeometry, rubbleGeometry, roofKitGeometry, billboardFrameGeometry,
   poleGeometry, wireGeometry, vendingGeometry, lanternGeometry, treeGeometry, shrineGeometry,
   sedanGeometry, vanGeometry, carBeamGeometry, trainCarGeometry, signGeometry, glowGeometry,
+  waterGeometry, makeWaterMaterial, unitBoxGeometry, boatGeometry,
 } from './cityAssets.js';
+import { createLandmarks, LANDMARK_IDS } from './landmarks.js';
+
+const WATER_Y = 0.45;
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _F = new THREE.Matrix4(), _T = new THREE.Matrix4(), _q = new THREE.Quaternion();
@@ -112,16 +126,19 @@ export function createCity() {
   const geos = buildingGeometries();
   const BA = { aBld: 4, aSeed: 1 };
   const bPools = {
-    block: new Pool(scene, geos.block, bMat, 1200, BA),
-    tower: new Pool(scene, geos.tower, bMat, 160, BA),
-    house: new Pool(scene, geos.house, bMat, 700, BA),
+    block: new Pool(scene, geos.block, bMat, 1700, BA),
+    tower: new Pool(scene, geos.tower, bMat, 200, BA),
+    house: new Pool(scene, geos.house, bMat, 900, BA),
     tank: new Pool(scene, geos.tank, bMat, 160, BA),
   };
   const viaducts = new Pool(scene, viaductGeometry(), bMat, 60, BA);
   const bridges = new Pool(scene, pedBridgeGeometry(), bMat, 60, BA);
-  const rubble = new Pool(scene, rubbleGeometry(), propMat, 1200);
-  const signs = new Pool(scene, signGeometry(), signMat, 4000, { aRect: 4, aFx: 2 });
-  const glows = new Pool(scene, glowGeometry(), glowMat, 1600);
+  const rubble = new Pool(scene, rubbleGeometry(), propMat, 1500);
+  const signs = new Pool(scene, signGeometry(), signMat, 5200, { aRect: 4, aFx: 2 });
+  const glows = new Pool(scene, glowGeometry(), glowMat, 2000);
+  const waters = new Pool(scene, waterGeometry(), makeWaterMaterial(uniforms), 80);
+  const slabs = new Pool(scene, unitBoxGeometry(), propMat, 500);   // quay walls, piers, canal bridge rails
+  const boats = new Pool(scene, boatGeometry(), propMat, 120);
   const roofKits = new Pool(scene, roofKitGeometry(), propMat, 500);
   const bbFrames = new Pool(scene, billboardFrameGeometry(), propMat, 300);
   const poles = new Pool(scene, poleGeometry(), propMat, 500);
@@ -134,7 +151,7 @@ export function createCity() {
   const vans = new Pool(scene, vanGeometry(), propOff, 50, { aOff: 2 });
   const beams = new Pool(scene, carBeamGeometry(), glowMat, 100);
   const trainCars = new Pool(scene, trainCarGeometry(), propMat, 8);
-  const allPools = [...Object.values(bPools), viaducts, bridges, rubble, signs, glows, roofKits, bbFrames, poles, wires, trees, shrines, vending, lanterns, sedans, vans, beams, trainCars];
+  const allPools = [...Object.values(bPools), viaducts, bridges, rubble, signs, glows, roofKits, bbFrames, poles, wires, trees, shrines, vending, lanterns, sedans, vans, beams, trainCars, waters, slabs, boats];
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), makeGroundMaterial(atlas, uniforms));
   ground.rotation.x = -Math.PI / 2;
@@ -156,12 +173,60 @@ export function createCity() {
   function district(i, j) {
     const d = hash2(Math.floor((i + 1000) / 3), Math.floor((j + 1000) / 3), seed + 11);
     const r = hash2(i, j, seed + 3);
-    if (r < 0.05) return 'shrine';
-    if (r < 0.085) return 'plaza';
+    if (r < 0.02) return 'shrine';
+    if (r < 0.035) return 'plaza';
     if (d < 0.3) return 'downtown';
     if (d < 0.6) return 'shopping';
     if (d < 0.88) return 'residential';
     return 'industrial';
+  }
+
+  // special regions: landmarks (one per 4x4-block cell, never near spawn), harbour basins
+  // (3x3-block groups of water lots), canals (whole rows of blocks with a canal through the middle)
+  const LMC = 4;
+  const nearSpawn = (i, j, k) => Math.abs(i + 0.5) < k && Math.abs(j + 0.5) < k;
+  function harborAt(i, j) {
+    if (nearSpawn(i, j, 4)) return false;
+    return hash2(Math.floor((i + 1001) / 3), Math.floor((j + 1001) / 3), seed + 201) < 0.11;
+  }
+  function canalRow(j) { return (j < -3 || j > 2) && hash2(3, j, seed + 211) < 0.09; }
+  function landmarkAt(i, j) {
+    if (nearSpawn(i, j, 3)) return null;
+    const ci = Math.floor(i / LMC), cj = Math.floor(j / LMC);
+    const near = Math.abs(ci + 0.5) < 1.5 && Math.abs(cj + 0.5) < 1.5;
+    if (hash2(ci, cj, seed + 501) > (near ? 0.6 : 0.92)) return null;
+    const li = 1 + Math.floor(hash2(ci, cj, seed + 502) * 2), lj = 1 + Math.floor(hash2(ci, cj, seed + 503) * 2);
+    if (i !== ci * LMC + li || j !== cj * LMC + lj || harborAt(i, j)) return null;
+    const n = LANDMARK_IDS.length; // neighbouring cells always get different kinds
+    return LANDMARK_IDS[(((ci * 3 + cj * 5 + (seed % n)) % n) + n) % n];
+  }
+  function chunkKind(i, j) {
+    if (i >= -1 && i <= 0 && j >= -1 && j <= 0) return ((i + j) & 1) ? 'shrine' : 'plaza'; // open spawn area
+    if (landmarkAt(i, j)) return 'landmark';
+    if (harborAt(i, j)) return hash2(i, j, seed + 202) < 0.22 ? 'industrial' : 'harbor';
+    if (canalRow(j)) return 'canal';
+    return district(i, j);
+  }
+
+  // water rectangle: collision rect (ground units stay out), the animated surface and quay walls
+  function water(c, x0, x1, z0, z1, walls = 'nsew') {
+    const r = { x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2, round: false };
+    c.water.push(r);
+    prop(c, waters, r.x, WATER_Y, r.z, 0, x1 - x0, 1, z1 - z0);
+    const H = WATER_Y + 0.55, T = 0.55;
+    const wall = (x, z, w, d) => { const k = prop(c, slabs, x, 0, z, 0, w, H, d); if (k >= 0) slabs.color(k, 0x8a8690); };
+    if (walls.includes('n')) wall(r.x, z0 + T / 2, x1 - x0, T);
+    if (walls.includes('s')) wall(r.x, z1 - T / 2, x1 - x0, T);
+    if (walls.includes('w')) wall(x0 + T / 2, r.z, T, z1 - z0);
+    if (walls.includes('e')) wall(x1 - T / 2, r.z, T, z1 - z0);
+    return r;
+  }
+  const BOAT_TINT = [0xffffff, 0xd8e4ff, 0xffe0d0, 0xe0ffe8, 0xfff0b0];
+  function addBoat(c, x, z, yaw, rng, s = 1) {
+    const k = boats.alloc(); if (k < 0) return;
+    boats.place(k, x, WATER_Y - 0.05, z, yaw, s, s, s);
+    boats.color(k, rng.pick(BOAT_TINT));
+    c.boats.push({ x, z, idx: k, alive: true, s });
   }
 
   // static prop helper: alloc + place + remember on the chunk
@@ -187,7 +252,7 @@ export function createCity() {
       let w = rng.range(wMin, wMax);
       if (b - x - w < wMin * 0.8) w = b - x;
       out.push([x, x + w]);
-      x += w + (rng.chance(0.3) ? rng.range(1.6, 2.6) : rng.range(0.5, 1.1));
+      x += w + (rng.chance(0.18) ? rng.range(1.6, 2.4) : rng.range(0.4, 0.9));
     }
     return out;
   }
@@ -195,9 +260,8 @@ export function createCity() {
   function genChunk(i, j) {
     const ox = i * BLOCK, oz = j * BLOCK;
     const rng = new RNG(((hash2(i, j, seed) * 4294967296) >>> 0) + 1);
-    const c = { i, j, buildings: [], props: [], trees: [], rubble: [], ox, oz, nb: 0 };
-    let kind = district(i, j);
-    if (i >= -1 && i <= 0 && j >= -1 && j <= 0) kind = ((i + j) & 1) ? 'shrine' : 'plaza'; // open spawn area
+    const c = { i, j, buildings: [], props: [], trees: [], rubble: [], water: [], boats: [], landmarks: [], ox, oz, nb: 0 };
+    const kind = chunkKind(i, j);
     c.kind = kind;
     const lx0 = ox + walkX(i), lx1 = ox + BLOCK - walkX(i + 1), lz0 = oz + walkZ(j), lz1 = oz + BLOCK - walkZ(j + 1);
     const add = (type, style, x0, x1, z0, z1, h, face) => addBuilding(c, type, style, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, h, face, rng);
@@ -231,7 +295,7 @@ export function createCity() {
           // interior: a courtyard tree, a small building or nothing (parking)
           const ix0 = lx0 + dW + 1.4, ix1 = lx1 - dE - 1.4;
           if (ix1 - ix0 > 5 && zB - zA > 5) {
-            if (rs || rng.chance(0.4)) addTree(c, (ix0 + ix1) / 2, (zA + zB) / 2, rng, 0.9);
+            if (rng.chance(rs ? 0.4 : 0.12)) addTree(c, (ix0 + ix1) / 2, (zA + zB) / 2, rng, 0.9);
             else { const [t, s, h] = heightOf(false); add(t === 'house' ? 'block' : t, s, ix0, ix1, zA, zB, Math.min(h, 16), 'S'); }
           }
         }
@@ -255,6 +319,41 @@ export function createCity() {
           if (l >= 0) lanterns.attr('aOff', l, (v * 16) / 512, 0);
         }
         glow(c.props, b.x, b.z + b.hz + 0.3, b.hx * 2 + 1, 4.5, v === 0 ? 0xff3b30 : 0xffae42, 0.26);
+      }
+    } else if (kind === 'landmark') {
+      const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2, id = i + ',' + j;
+      const s = prop(c, bPools.block, cx, -0.02, cz, 0, lx1 - lx0 + 0.4, 0.14, lz1 - lz0 + 0.4);
+      if (s >= 0) { bPools.block.attr('aBld', s, STYLE.paving, 0, 0, 0); bPools.block.attr('aSeed', s, 0.5); bPools.block.color(s, 0x8a8894); }
+      if (LM.isDestroyed(id)) {
+        for (let k = 0; k < 6; k++) addRubble(c, cx + rng.range(-6, 6), cz + rng.range(-6, 6), rng.range(7, 12), rng.range(4, 8), rng.range(0, 3), 0x8a8680, rng.range(1.4, 2.6));
+      } else LM.spawn(c, landmarkAt(i, j), cx, cz, Math.min(lx1 - lx0, lz1 - lz0) / 2 - 0.3, id);
+      for (const [x, z] of [[lx0 + 1.5, lz1 - 1.5], [lx1 - 1.5, lz1 - 1.5]]) addTree(c, x, z, rng, 0.9);
+    } else if (kind === 'harbor') {
+      water(c, lx0, lx1, lz0, lz1);
+      const piers = [];
+      for (let n = rng.int(1, 2); n > 0; n--) { // piers from the north quay
+        const x = rng.range(lx0 + 4, lx1 - 4), L = rng.range(8, 14);
+        const k = prop(c, slabs, x, WATER_Y + 0.1, lz0 + L / 2, 0, 2.4, 0.35, L); if (k >= 0) slabs.color(k, 0x7a6248);
+        for (const zz of [lz0 + L * 0.5, lz0 + L - 0.4]) for (const sx of [-1, 1]) { const q = prop(c, slabs, x + sx * 1.05, 0, zz, 0, 0.3, WATER_Y + 0.5, 0.3); if (q >= 0) slabs.color(q, 0x4a3a2a); }
+        piers.push(x);
+        addBoat(c, x + rng.sign() * 3.2, lz0 + rng.range(5, L), rng.chance(0.5) ? Math.PI / 2 : -Math.PI / 2, rng, rng.range(0.8, 1.1));
+      }
+      for (let n = rng.int(1, 2); n > 0; n--) addBoat(c, rng.range(lx0 + 5, lx1 - 5), rng.range(lz1 - 9, lz1 - 4), rng.chance(0.5) ? 0 : Math.PI, rng, rng.range(0.9, 1.3));
+      // harbour lights on the quay corners
+      for (const [x, z] of [[lx0 + 0.6, lz1 - 0.6], [lx1 - 0.6, lz1 - 0.6]]) glow(c.props, x, z, 3, 3, 0x2ee6ff, 0.2);
+    } else if (kind === 'canal') {
+      const cz = (lz0 + lz1) / 2 + rng.range(-1, 1), hw = 4.2;
+      water(c, lx0, lx1, cz - hw, cz + hw, 'ns');
+      const hOf = () => (rng.chance(0.2) ? rng.range(13, 17) : rng.range(6.6, 12.5));
+      for (const [a, b] of frontages(rng, lx0, lx1, 4.5, 8)) add('block', rng.chance(0.7) ? STYLE.shopApt : STYLE.shopOffice, a, b, lz0, Math.min(lz0 + rng.range(7, 8.5), cz - hw - 0.8), hOf(), 'N');
+      for (const [a, b] of frontages(rng, lx0, lx1, 4.5, 8)) add('block', rng.chance(0.7) ? STYLE.shopApt : STYLE.shopOffice, a, b, Math.max(lz1 - rng.range(7, 8.5), cz + hw + 0.8), lz1, hOf(), 'S');
+      if (rng.chance(0.7)) addBoat(c, rng.range(lx0 + 5, lx1 - 5), cz, rng.chance(0.5) ? 0 : Math.PI, rng, 0.75);
+      // the street crossing at x = ox becomes a bridge: railings on both sides, water glints
+      for (const z of [cz - hw - 0.1, cz + hw + 0.1]) { const k = prop(c, slabs, ox, 0, z, 0, 2 * walkX(i), 1.2, 0.35); if (k >= 0) slabs.color(k, 0x9a96a0); }
+      // paper lanterns along the canal fronts
+      for (const b of c.buildings) if (b.face === 'N' && rng.chance(0.35) && b.hx > 1.5) {
+        const l = prop(c, lanterns, b.x, 2.4, b.z + b.hz + 0.45, 0); if (l >= 0) lanterns.attr('aOff', l, (rng.int(0, 2) * 16) / 512, 0);
+        glow(c.props, b.x, cz - hw + 0.2, 3, 4, 0xffae42, 0.22);
       }
     } else if (kind === 'industrial') {
       const LX = lx1 - lx0, LZ = lz1 - lz0;
@@ -377,7 +476,7 @@ export function createCity() {
   }
   // signs, billboards, beacons and roof clutter for shop / office / tower buildings
   function dress(b, style, kind, r2, r3, r4, rng) {
-    const neon = kind === 'shopping' ? 1 : kind === 'downtown' ? 0.8 : 0.3;
+    const neon = kind === 'shopping' || kind === 'canal' ? 1 : kind === 'downtown' ? 0.8 : 0.3;
     const x0 = b.x - b.hx, x1 = b.x + b.hx, z0 = b.z - b.hz, z1 = b.z + b.hz, h = b.height;
     const buzz = () => (rng.chance(0.12) ? 1 : 0);
     if (style !== STYLE.glass) {
@@ -456,6 +555,8 @@ export function createCity() {
     for (let k = 0; k < c.props.length; k += 2) c.props[k].release(c.props[k + 1]);
     for (const t of c.trees) if (t.alive) trees.release(t.idx);
     for (const r of c.rubble) rubble.release(r);
+    for (const bt of c.boats) if (bt.alive) boats.release(bt.idx);
+    LM.free(c);
   }
 
   function stream(force) {
@@ -511,6 +612,7 @@ export function createCity() {
 
   function resolveCircle(ent, r) {
     if (!ent || ent.air || ent.flying) return;
+    const dry = ent !== G.player; // ground units cannot enter water; the kaiju wades
     if (r <= 5) {
       if (!nearLots(ent.x, ent.z, r)) return;
       const c = chunkAt(ent.x, ent.z);
@@ -522,21 +624,80 @@ export function createCity() {
         const d = pen(b, ent.x, ent.z, r);
         if (d > 0) { ent.x += _n.x * d; ent.z += _n.z * d; }
       }
+      if (dry) for (const w of c.water) { const d = pen(w, ent.x, ent.z, r); if (d > 0) { ent.x += _n.x * d; ent.z += _n.z * d; } }
       return;
     }
     eachIn(ent.x - r, ent.z - r, ent.x + r, ent.z + r, (b) => {
       const d = pen(b, ent.x, ent.z, r);
       if (d > 0) { ent.x += _n.x * d; ent.z += _n.z * d; }
     });
+    if (dry) {
+      const i0 = Math.floor((ent.x - r) / BLOCK), i1 = Math.floor((ent.x + r) / BLOCK), j0 = Math.floor((ent.z - r) / BLOCK), j1 = Math.floor((ent.z + r) / BLOCK);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const c = chunks.get(ckey(i, j)); if (!c) continue;
+        for (const w of c.water) { const d = pen(w, ent.x, ent.z, r); if (d > 0) { ent.x += _n.x * d; ent.z += _n.z * d; } }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- water
+  function terrainAt(x, z) {
+    const c = chunkAt(x, z);
+    if (!c || !c.water.length) return 'land';
+    for (const w of c.water) if (Math.abs(x - w.x) < w.hx && Math.abs(z - w.z) < w.hz) return 'water';
+    return 'land';
+  }
+  const isKraka = (ent) => ent?.def?.id === 'kraka' || ent?.character?.id === 'kraka';
+  // movement multiplier the terrain applies to an entity (1 on land / in the air)
+  function speedFactor(ent) {
+    if (!ent || ent.air || ent.flying || ent.def?.flying) return 1;
+    if (terrainAt(ent.x, ent.z) !== 'water') return 1;
+    return isKraka(ent) ? 1.35 : 0.75;
+  }
+  // the kaiju entering / leaving water: KRAKA gets a stats source (speed + regen) while wet
+  const wet = { p: null, on: false, fx: 0 };
+  function setWet(p, on) {
+    if (wet.p !== p) { wet.p = p; wet.on = false; }
+    if (on === wet.on) return;
+    wet.on = on;
+    if (isKraka(p)) {
+      if (on) p.stats?.addSource?.('terrain:water', { moveSpeed: 0.35, regen: 3 });
+      else p.stats?.removeSource?.('terrain:water');
+    }
+    G.fx?.ring?.(p.x, p.z, (p.r || 2) * 2, 0x6ad8ff, 0.4);
+    G.events.emit('playerWater', on);
   }
 
   function playerContact(p, dt) {
     contactCalled = true;
-    if (!p || p.dead || p.flying || p.air || p.def?.flying) return 1;
+    if (!p || p.dead || p.flying || p.air || p.def?.flying) { if (p && wet.on) setWet(p, false); return 1; }
     const size = p.stats?.size || 1, r = (p.r || 2) * Math.min(1.6, size);
     const speed = Math.hypot(p.vx || 0, p.vz || 0);
     const st = p.stats?.structure || 1;
     let slow = 1;
+    // water: normal kaiju wade at 0.75 speed; KRAKA swims (its boost is the 'terrain:water' stats
+    // source, because the player module clamps this return value to <= 1)
+    const inWater = terrainAt(p.x, p.z) === 'water';
+    setWet(p, inWater);
+    if (inWater) {
+      if (!isKraka(p)) slow = 0.75;
+      wet.fx -= dt;
+      if (wet.fx <= 0 && speed > 1) {
+        wet.fx = 0.22;
+        G.fx?.ring?.(p.x, p.z, r * 1.3, 0x9fe8ff, 0.35);
+        G.fx?.spark?.(p.x - (p.vx / speed) * r * 0.6, 0.8, p.z - (p.vz / speed) * r * 0.6, 4, 0xbff4ff);
+      }
+      const c = chunkAt(p.x, p.z);
+      if (c) for (const bt of c.boats) {
+        if (!bt.alive) continue;
+        const dx = bt.x - p.x, dz = bt.z - p.z;
+        if (dx * dx + dz * dz < (r + 2.2) * (r + 2.2)) {
+          bt.alive = false; boats.release(bt.idx);
+          G.fx?.explode?.(bt.x, bt.z, 2.5, 'player'); G.fx?.debris?.(bt.x, 1.5, bt.z, 6, 0xe0ddd4);
+          G.pickups?.drop?.('gold', bt.x, bt.z, 2);
+        }
+      }
+    }
     eachIn(p.x - r - 1, p.z - r - 1, p.x + r + 1, p.z + r + 1, (b) => {
       const d = pen(b, p.x, p.z, r + 0.35);
       if (d <= 0) return;
@@ -595,6 +756,12 @@ export function createCity() {
   // ---------------------------------------------------------------- damage
   function hitBuilding(b, dmg, ox, oz, cause) {
     if (b.state !== 0 || !(dmg > 0)) return;
+    if (b.lm) { // landmarks: body-checking them barely scratches them, attacks do
+      const d = cause === 'player' ? dmg * 0.3 : dmg;
+      LM.hit(b.lm, d, ox, oz, cause);
+      G.events.emit('buildingHit', b, d, cause);
+      return;
+    }
     b.hp -= dmg;
     if (b.flash < 0.05) hot.push(b);
     b.flash = Math.min(1, b.flash + (cause === 'player' ? 0.06 : 0.25 + Math.min(0.6, dmg / 40)));
@@ -828,8 +995,35 @@ export function createCity() {
     u.z = th * 0.13 * Math.max(1, (p.r || 2) / 2); u.w = depth - 3;
   }
 
+  function wreckCarsNear(x, z, r) {
+    for (const car of carList) if (car.alive && (car.x - x) ** 2 + (car.z - z) ** 2 < r * r) wreckCar(car, false);
+  }
+  const LM = createLandmarks({
+    scene, mat: propMat, addRubble,
+    damageCircle: (x, z, r, dmg, ox, oz) => damageCircle(x, z, r, dmg, ox, oz),
+    damageSegment: (ax, az, bx, bz, w, dmg, cause) => damageSegment(ax, az, bx, bz, w, dmg, cause || 'blast', null),
+    chunkLive: (c) => chunks.get(ckey(c.i, c.j)) === c,
+    wreckCarsNear,
+  });
+  let dbgN = 0;
+
   const city = {
     get chunks() { return chunks; },
+    get landmarks() { return LM.list; },
+    get landmarkBuffs() { return LM.buffs; },
+    terrainAt, speedFactor,
+    landmarkAt: (i, j) => landmarkAt(i, j),
+    // test hook: drop a landmark at (x, z) (clears standing buildings under it)
+    debugSpawnLandmark(kind = 'tower', x = (G.player?.x || 0) + 30, z = G.player?.z || 0) {
+      const c = chunkAt(x, z);
+      if (!c) return null;
+      for (const b of buildingsNear(x, z, 12)) {
+        if (b.lm) continue;
+        if (b.idx >= 0) { b.pool.release(b.idx); b.pool.attr('aBld', b.idx, 0, 0, 0, 0); }
+        releaseAtt(b); b.idx = -1; b.state = 2;
+      }
+      return LM.spawn(c, kind, x, z, 12, 'dbg' + (dbgN++));
+    },
     update(dt) {
       fxBudget = 10;
       uniforms.uTime.value += dt;
@@ -849,6 +1043,7 @@ export function createCity() {
       }
       updateCars(dt);
       updateTrain(dt);
+      LM.update(dt);
       if (p) ground.position.set(Math.round(p.x), 0, Math.round(p.z));
       updateCutout();
       for (const pl of allPools) pl.commit();
@@ -856,7 +1051,7 @@ export function createCity() {
     resolveCircle, playerContact, blocksShot, damageCircle,
     damageSegment(ax, az, bx, bz, w, dmg) { damageSegment(ax, az, bx, bz, w, dmg, 'beam', null); },
     buildingsNear,
-    kindAt: (i, j) => district(i, j), // debug / tests
+    kindAt: (i, j) => chunkKind(i, j), // debug / tests
     isTrain,
     reset(s) {
       seed = (s ?? ((G.rng ? G.rng.next() : Math.random()) * 1e6)) | 0;
@@ -864,6 +1059,9 @@ export function createCity() {
       const gq = uniforms.uGrid.value;
       gq.set(((seed % 3) + 3) % 3, (((seed >> 2) % 3) + 3) % 3, 0, 0);
       for (const c of chunks.values()) freeChunk(c);
+      LM.reset();
+      if (wet.p && wet.on && isKraka(wet.p)) wet.p.stats?.removeSource?.('terrain:water');
+      wet.p = null; wet.on = false;
       chunks.clear(); destroyed.clear(); falling.length = 0; hot.length = 0;
       endTrain(); train.wait = 3;
       for (const pl of allPools) { pl.clear(); pl.mesh.count = 0; }
@@ -878,7 +1076,7 @@ export function createCity() {
     stats() {
       let standing = 0, total = 0;
       for (const c of chunks.values()) for (const b of c.buildings) { total++; if (b.state === 0) standing++; }
-      return { calls: allPools.filter((p) => p.mesh.count > 0).length + 1, chunks: chunks.size, buildings: total, standing, falling: falling.length, destroyed: destroyed.size, cars: carList.filter((c) => c.alive).length, train: train.on };
+      return { calls: allPools.filter((p) => p.mesh.count > 0).length + 1 + LM.list.reduce((a, l) => a + (l.mesh ? (l.part ? 2 : 1) : 0), 0), landmarks: LM.list.map((l) => l.kind + ':' + l.state + ':' + Math.round(l.hp)).join(','), chunks: chunks.size, buildings: total, standing, falling: falling.length, destroyed: destroyed.size, cars: carList.filter((c) => c.alive).length, train: train.on };
     },
   };
   G.city = city;

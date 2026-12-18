@@ -338,7 +338,28 @@ export const PR = {
   torii: [240, 448, 16, 16],
   pole: [256, 448, 16, 16],
   tree: [272, 448, 16, 16],
+  lmSign: [0, 416, 64, 16],    // landmark name plates: 2 columns x 4 rows (lmSignPx(k))
+  lmWin: [288, 448, 16, 16],   // landmark lit-window band tiles (x += 16: cyan, amber, white, magenta)
+  water: [352, 448, 16, 16],   // (reserved)
 };
+// landmark name plates (original names): KTV 8 tower, big wheel, substation, refinery, lucky cat, pagoda, stadium, KTV logo
+export const LM_SIGNS = [
+  ['KTV8タワー', '#1d3fbf', '#f4f1e8'], ['大観覧車', '#14081e', '#ff2e88'], ['新浜変電所', '#f4f1e8', '#1d3fbf'], ['新浜石油', '#ffd400', '#c81e28'],
+  ['千客万来', '#c81e28', '#ffd400'], ['五重塔', '#2a0a0a', '#ffae42'], ['新浜スタジアム', '#101830', '#2ee6ff'], ['KTV 8', '#e01b24', '#ffffff'],
+];
+export const lmSignPx = (k) => [(k % 2) * 64, 416 + Math.floor(k / 2) * 16, 64, 16];
+function lmSign(k) {
+  const [x, y] = lmSignPx(k), [w, bg, fg] = LM_SIGNS[k];
+  frame(x, y, 64, 16, bg, fg);
+  text(w, x + 2, y + 1, 60, 14, fg, { size: [...w].length > 6 ? 10 : 12, weight: 'bold' });
+}
+function lmWin(k) {
+  const x = PR.lmWin[0] + k * 16, y = PR.lmWin[1];
+  const lit = ['#bfe8ff', '#ffc46a', '#fff4d8', '#ff6ad5'][k];
+  rect(x, y, 16, 16, '#18161e');
+  for (let i = 0; i < 4; i++) rect(x + 1 + i * 4, y + 4, 3, 8, i === 2 && k === 0 ? '#2a3a4a' : lit, true);
+  rect(x, y + 2, 16, 1, '#4a4850'); rect(x, y + 13, 16, 1, '#4a4850');
+}
 function vending(k) {
   const x = PR.vending[0] + k * 16, y = PR.vending[1];
   const body = ['#e8e8ec', '#c81e28', '#1d3fbf', '#2a8a5a'][k];
@@ -427,6 +448,8 @@ export function cityAtlas() {
   // 止まれ road text: three tall, stretched glyphs, white paint (not self-lit)
   { const [x, y, w, h] = PR.stop; text('止まれ', x, y, w, h, '#d8d8dc', { size: 30, vertical: true, em: false, thr: 100 }); }
   for (let v = 0; v < 9; v++) carCell(v);
+  for (let k = 0; k < LM_SIGNS.length; k++) lmSign(k);
+  for (let k = 0; k < 4; k++) lmWin(k);
   { // train side: cream body, green stripe, lit windows
     const [x, y] = PR.train;
     rect(x, y, 64, 16, '#d8d4c8'); rect(x, y + 12, 64, 2, '#2a8a5a'); rect(x, y + 14, 64, 2, '#3a3a40');
@@ -445,9 +468,15 @@ export function cityAtlas() {
     bridge: '#3e6a78', bridgeD: '#2a4a56', rubber: '#1a1a1e', rail: '#a8a8b0',
     lampOn: '#fff0c8', lampAmber: '#ffbe6a', signRed: '#ff3b30', transformer: '#7a8088', glass: '#1c2836', roofGreen: '#4e5c58',
     sandbox: '#6a6050', bench: '#7a4a2a', paperWhite: '#f4f1e8',
+    // landmarks / harbour
+    lmRed: '#c8281e', lmWhite: '#e4e0d8', catWhite: '#f2eee6', catRed: '#d0202a', catPink: '#f08a9a', gold: '#d8a830',
+    pagoda: '#a8301c', roofTeal: '#2e4a4a', rust: '#8a4a2a', seat: '#2a4a8a', grass: '#2e5a2a', concreteL: '#a8a6aa',
+    boatWhite: '#e0ddd4', boatRed: '#b8302a', boatBlue: '#2a4a7a', hull: '#2a2a32', quay: '#6a6670', pier: '#5a4632',
+    insulator: '#c8b89a', pipe: '#b8b0a0', cone: '#e8e4dc',
   };
   for (const k in S) swatch(k, S[k], k === 'lampOn' || k === 'lampAmber' || k === 'paperWhite');
   swatch('emRed', '#ff2020', true); swatch('emWhite', '#fff4d0', true); swatch('emPink', '#ff2e88', true); swatch('emCyan', '#2ee6ff', true);
+  swatch('emYellow', '#ffd400', true); swatch('emOrange', '#ff7a1a', true); swatch('emGold', '#ffd040', true); swatch('emGreen', '#6aff5a', true); swatch('emBlue', '#6a8aff', true);
 
   texture = new THREE.DataTexture(buf, AT, AT, THREE.RGBAFormat, THREE.UnsignedByteType);
   texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter;

@@ -20,6 +20,11 @@
 //  'runEnd'        (won)
 //  'waveEvent'     (name)                  director announcements ("DEFCON 3", etc)
 //  'chestDropped'  (pickup)                a supply crate appeared (boss/elite drop)
+//  'landmarkDown'    (lm)                    a landmark was destroyed
+//  'landmarkSpotted' (lm)                    player first came within 45 m of a landmark
+//  'landmarkBuff'    (kind, secs)            'power' | 'blessing' buff granted
+//  'broadcastCut'    (lm)                    the KTV tower fell
+//  'playerWater'     (inWater)               player entered / left water
 //  'labBought'     (id, level)             meta upgrade bought in the Lab
 
 export class Events {

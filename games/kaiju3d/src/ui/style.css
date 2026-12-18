@@ -407,6 +407,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(-
 .barrow.crate{background:var(--yel);animation-duration:.8s;display:flex;align-items:center;justify-content:center}
 .barrow.crate .tri{background:var(--yel)}
 .barrow.crate .pi{width:24px;height:24px}
+.barrow.lm{background:#ff5ad0;animation-duration:1.2s;display:flex;align-items:center;justify-content:center}
+.barrow.lm .tri{background:#ff5ad0}
+.barrow.lm .pi{width:24px;height:24px}
 .actions{position:absolute;right:calc(var(--sar) + 10px);bottom:calc(var(--sab) + var(--tk) + 12px);display:flex;align-items:flex-end;gap:10px}
 .specialbtn,.dashbtn{pointer-events:auto;position:relative;color:var(--white);display:flex;align-items:center;justify-content:center;text-align:center;image-rendering:pixelated;background:0 0/100% 100% no-repeat}
 .specialbtn{width:90px;height:90px;background-image:var(--pl-sp)}
