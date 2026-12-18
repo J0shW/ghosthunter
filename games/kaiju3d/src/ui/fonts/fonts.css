@@ -1,0 +1,10 @@
+/* Bundled pixel fonts (SIL Open Font License 1.1, see OFL-*.txt next to this file).
+   PS2P = display caps, VT323 = body/numbers (teletext feel), DotGothic16 = Japanese.
+   DotGothic16 is subset to Latin + kana + the kanji the game uses (plus common sign kanji),
+   so other modules can also draw it on canvases: ctx.font = '16px DotGothic16'. */
+@font-face { font-family: 'Press Start 2P'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(./PressStart2P-Regular-latin.woff2) format('woff2'); }
+@font-face { font-family: 'VT323'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(./VT323-Regular-latin.woff2) format('woff2'); }
+@font-face { font-family: 'DotGothic16'; font-style: normal; font-weight: 400; font-display: swap;
+  src: url(./DotGothic16-subset.woff2) format('woff2'); }
