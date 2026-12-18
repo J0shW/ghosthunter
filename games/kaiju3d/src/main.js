@@ -5,7 +5,7 @@
 import { G, newRunState, RUN_LENGTH, UPDATE_ORDER } from './core/game.js';
 import { loadSave, writeSave } from './core/save.js';
 import { createRenderer } from './engine/renderer.js';
-import { installToon, createLook } from './engine/look.js';
+import { installPS1, createLook } from './engine/look.js';
 import { createInput } from './engine/input.js';
 import { createAudio } from './audio/audio.js';
 import { createFX } from './fx/fx.js';
@@ -25,7 +25,7 @@ import './content/enemies.js';
 import './content/bosses.js';
 
 G.save = loadSave();
-installToon();
+installPS1();
 createRenderer(document.getElementById('game'));
 createLook(G.renderer, G.scene, G.camera);
 createInput();

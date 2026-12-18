@@ -1,41 +1,71 @@
-# Kaiju Survivors 3D — art direction
+# Kaiju Survivors 3D — art direction: "KAIJU EMERGENCY BROADCAST"
 
-One rule above all: **it should look like a lit toy diorama at night, drawn with an ink pen.**
-Every new model, effect and colour follows this page. (Written with the game-development
-skill's game-art guide: pick one style and hold it; silhouette first; value contrast over hue.)
+**The pitch:** a 1997 PlayStation game about a 1990s Japanese TV channel covering a kaiju
+attack live from a news helicopter, in a neon city at night. Everything on screen is either
+*the city as the PS1 would draw it* or *the TV station's on-air graphics*.
 
-## Rendering (src/engine/look.js)
-- **Cel shading.** All Lambert materials light in hard bands: a shadow side and a lit side
-  (no smooth gradients). Tops take the sky colour, sides and undersides the warm street bounce.
-- **Ink lines.** Silhouettes and creases get dark outlines from the depth buffer. Lines fade
-  out with the fog. Don't add outline meshes; the post pass draws them for everything.
-- **Bloom** only on things that emit light: windows, neon, beams, explosions, telegraphs.
-  Keep material colours below the bloom threshold unless they glow on purpose.
-- **Grade.** Shadows lean blue, lights lean warm, mild contrast, vignette.
-- Quality falls back automatically on slow phones (pixel ratio → bloom → plain render).
+Why this cures the "AI look": every visual choice has a reason in that fiction, and
+the hardware limits (low resolution, few colours, small textures, low poly) force
+deliberate, hand-made-looking choices. If something wouldn't exist on a 1997 PS1 game
+or a 1990s Japanese broadcast, it doesn't go in.
 
-## Light
-- Key: cool moonlight from the upper left (`#dfe6ff`).
-- Fill: blue sky (`#8796e0`) from above, warm sodium bounce (`#4a2e3a`) from below.
-- Practical lights (lamps, windows, neon) are emissive and bloom.
+## Banned (these read as "AI-generated web app")
+- Glowing/neon **borders** on UI, soft drop shadows, glassmorphism, blur.
+- Rounded pill buttons, gradient buttons, gradients in general (except dithered ones).
+- Emoji anywhere. System or smooth web fonts in the game UI.
+- Smooth high-poly spheres/capsules, mirror-smooth shading, bloom haze, lens flares.
+- Perfectly clean procedural noise; generic particle sparkles.
 
-## Palette (by role, not by object)
-| Role | Colours | Notes |
-|---|---|---|
-| City | indigo `#1c2238`, slate, concrete greys | low saturation, so units read on top |
-| City light | sodium `#ffb35a`, window warm `#ffd890`, neon pink `#ff3d8b` / cyan `#3df2ff` | the only saturated city colours |
-| Player kaiju | one saturated hero hue each + a glowing accent | the brightest saturated thing on screen |
-| Army | olive `#5a6b3a`, khaki `#b8a070`, gunmetal | muted; danger accents are red |
-| Danger | red `#ff3030`, orange `#ff8a20` | telegraphs, enemy shots, warnings only |
-| Rewards | XP cyan/green, biomass gold, chests gold | |
+## Rendering (src/engine/look.js — lead-owned)
+- Internal resolution: short side 256 px, nearest-neighbour upscale (chunky pixels).
+- Vertex snapping (polygons wobble slightly), 15-bit colour with 4x4 ordered dither, grain.
+- Short fog to near-black purple; the city dissolves into dark within ~100 m.
+- No post bloom: glow is faked the PS1 way: additive sprites, unlit (MeshBasic) neon,
+  emissive textures.
 
-## Shapes
-- Kaiju: big readable silhouette, exaggerated heads/arms/tails, 2–3 large forms rather than
-  many small boxes. Accent emissive lines show the character's element.
-- Army units: small, chunky, toy-like; one clear identifying shape each (turret, rotor, shield).
-- Effects: stylized shapes (rings, puffs, streaks) in the role colours above, not generic noise.
+## Modelling rules (PS1)
+- Low poly: kaiju 300–1200 triangles, army units 40–200, buildings are boxes with detail
+  in the textures. Hard edges, flat-shaded or vertex-colored. No spheres above 8 segments.
+- **Textures do the detail:** small pixel-art textures (16–64 px) drawn in code on canvas
+  (scales, panel lines, windows, signs), NearestFilter, no mipmaps; shared atlases.
+- Vertex colours for cheap shading/gradients (darker at the bottom = fake AO).
+- Silhouette first: 2–4 big readable forms per kaiju; exaggerate heads, arms and tails.
+- Animation is "stepped": key poses held, limited frames (update pose at ~12–15 fps for
+  idle/walk), strong anticipation and follow-through on attacks.
 
-## Motion
-- Anticipation before every big hit (wind-up), follow-through after (tails, debris).
-- Squash on landing and slams; hit flash for 0.1 s.
-- No hitstop when the player is hurt (it reads as a glitch); short hitstop on the player's big hits.
+## The city: neon Japan (original, no real brands)
+- Narrow streets and wide avenues; 2–8 storey mixed buildings, taller towers downtown.
+- Vertical signs with kanji/katakana (original words: ラーメン, 喫茶, カラオケ, 薬, 本屋,
+  ホテル, 居酒屋, 電器, パチンコ-style halls under invented names), horizontal shop signs,
+  roll-down shutters, vending machines, overhead power lines, utility poles,
+  paper lanterns, an elevated train line, pedestrian bridges, small shrines in pocket parks.
+- Signs are unlit-bright (MeshBasic) and flicker; windows are a pixel texture atlas.
+- Palette: night purple-black `#0a0618`, wet asphalt `#1a1626`, neon magenta `#ff2e88`,
+  cyan `#2ee6ff`, sodium amber `#ffae42`, sign red `#ff3b30`, sign white `#f4f1e8`.
+
+## The army: Japan Defense Corps (invented)
+- Olive drab `#5b6237`, khaki `#a89a6a`, white unit numbers, red sun-burst roundel of
+  our own design (not a real insignia). Chunky toy-like units with one clear shape each.
+
+## The broadcast UI (src/ui)
+- Fonts: pixel/bitmap only (bundled, OFL-licensed): a Japanese pixel font
+  (DotGothic16) and a Latin bitmap face (e.g. VT323 / Press Start 2P / Silkscreen).
+- Elements: `● LIVE` tag, channel bug (our own station: "KTV 8" or similar), timecode
+  instead of a timer, a news **ticker** crawl along the bottom with kills/score/events,
+  lower-third captions for level-ups, **緊急速報 / EMERGENCY ALERT** banners for bosses,
+  "technical difficulties" card on death, colour bars / test card on the title screen.
+- Shapes: square boxes, 1–2 px bevels, solid flat colours (broadcast blue `#1d3fbf`,
+  white, alert red `#e01b24`, caution yellow `#ffd400`), hard drop shadow (offset, no blur).
+- English first, Japanese subtitle beneath in smaller type.
+- CRT/VHS overlay on top of the game: faint scanlines, slight chromatic edge, occasional
+  tracking wobble on big hits. Subtle: gameplay readability wins.
+
+## Audio
+- PS1-era: sample-like synthesis (short decays, slight bit-crush, 22 kHz feel),
+  city-pop / J-funk style run music, TV news jingle stings, alert tones for bosses,
+  chunky explosions, helicopter rotor bed under the broadcast.
+
+## Readability (non-negotiable)
+- Enemy attacks and telegraphs: red/orange/yellow only, always high contrast.
+- The player kaiju is the brightest, most saturated thing in its area.
+- Test every screen at phone size (390x844) after the PS1 pass.

@@ -1,160 +1,140 @@
-// The game's look: cel shading, ink outlines, bloom and a colour grade.
-// See ART_DIRECTION.md. installToon() must run before any material compiles.
+// The PS1 look (see ART_DIRECTION.md). installPS1() must run before any material compiles.
 //
-//   installToon()                 patches three's Lambert lighting into 2-3 hard bands
-//   createLook(renderer, scene, camera) -> G.look = { render(), setQuality(q), quality }
+//   installPS1()                         patches three's shaders: vertex snapping (wobbly polygons)
+//   createLook(renderer, scene, camera)  -> G.look = { render(), setQuality(q), lowW, lowH, applyLighting() }
 //
-// Post chain (EffectComposer, half-float): scene -> bloom (half res) -> ink + grade -> output.
-// Ink lines come from the depth buffer: the Laplacian of 1/z is zero on any plane,
-// so only silhouettes and creases get lines (no false lines on the ground).
-// Quality 'high' = full chain, 'low' = plain render. 'auto' starts high and steps
-// down (pixel ratio, then bloom, then post) if frames run slow.
+// The scene renders into a small target (short side LOW px, nearest filtering), then one
+// fullscreen pass upscales it with hard pixels, quantizes colour to 15-bit with a 4x4 Bayer
+// dither in low-res pixel space, and adds grain. That is cheaper than full-res rendering, so
+// it suits phones. Broadcast overlays (scanlines, LIVE tag, ticker) are the UI's job (DOM).
+// Quality: 'high' = PS1 pass, 'low' = same pass with a lower LOW (still PS1, cheaper).
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { G } from '../core/game.js';
 
-export function installToon() {
+export const LOW = 256;   // short side of the internal resolution, in pixels
+export const SNAP = 0.55; // vertex snap grid as a fraction of LOW (smaller = wobblier)
+
+export function installPS1() {
   const C = THREE.ShaderChunk;
-  // direct light: shadow side / lit side with a thin soft step (no gradients)
-  C.lights_lambert_pars_fragment = C.lights_lambert_pars_fragment.replace(
-    'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
-    'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );\n\tdotNL = smoothstep( 0.0, 0.08, dotNL ) * 0.45 + smoothstep( 0.42, 0.5, dotNL ) * 0.55;',
-  );
-  // sky/ground fill: tops read sky colour, sides and undersides ground colour
-  C.lights_pars_begin = C.lights_pars_begin.replace(
-    'float hemiDiffuseWeight = 0.5 * dotNL + 0.5;',
-    'float hemiDiffuseWeight = smoothstep( 0.25, 0.75, 0.5 * dotNL + 0.5 );',
+  // snap clip-space vertices to a coarse screen grid: the PS1's integer vertex wobble.
+  // ps1Grid is a #define-free global so it can follow the aspect ratio (set in createLook).
+  C.common = C.common + '\nuniform vec2 ps1Grid;\n';
+  C.project_vertex = C.project_vertex.replace(
+    'gl_Position = projectionMatrix * mvPosition;',
+    'gl_Position = projectionMatrix * mvPosition;\n#ifndef PS1_NO_SNAP\nif (ps1Grid.x > 0.0) { vec2 g = ps1Grid; gl_Position.xy = floor(gl_Position.xy / gl_Position.w * g + 0.5) / g * gl_Position.w; }\n#endif',
   );
 }
 
-const InkGrade = {
+// every material gets the shared ps1Grid uniform (three only uploads uniforms a material owns)
+const ps1Grid = { value: new THREE.Vector2(0, 0) };
+function shareGrid(material) {
+  if (material.userData.ps1) return;
+  material.userData.ps1 = true;
+  const prev = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, r) => { shader.uniforms.ps1Grid = ps1Grid; prev?.call(material, shader, r); };
+  material.needsUpdate = true;
+}
+
+const PS1Pass = {
   uniforms: {
-    tDiffuse: { value: null }, tDepth: { value: null },
-    texel: { value: new THREE.Vector2() }, near: { value: 0.5 }, far: { value: 400 },
-    ink: { value: new THREE.Color(0x07060f) }, inkAmount: { value: 0.85 },
-    shadowTint: { value: new THREE.Vector3(0.82, 0.94, 1.3) }, lightTint: { value: new THREE.Vector3(1.1, 1.0, 0.88) }, // colour multipliers
-    saturation: { value: 1.06 }, contrast: { value: 1.1 }, vignette: { value: 0.42 },
+    tLow: { value: null }, lowSize: { value: new THREE.Vector2(256, 256) },
+    time: { value: 0 }, grain: { value: 0.07 }, levels: { value: 31 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
-    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse; uniform sampler2D tDepth;
-    uniform vec2 texel; uniform float near; uniform float far;
-    uniform vec3 ink; uniform float inkAmount;
-    uniform vec3 shadowTint; uniform vec3 lightTint;
-    uniform float saturation; uniform float contrast; uniform float vignette;
+    uniform sampler2D tLow; uniform vec2 lowSize; uniform float time; uniform float grain; uniform float levels;
     varying vec2 vUv;
-    float viewZ(vec2 uv) {
-      float d = texture2D(tDepth, uv).x;
-      return (near * far) / ((far - near) * d - far) * -1.0;
+    float bayer(vec2 p) {
+      ivec2 i = ivec2(mod(p, 4.0));
+      int k = i.x + i.y * 4;
+      int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+      return float(m[k]) / 16.0 - 0.5;
     }
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
-      vec3 col = texture2D(tDiffuse, vUv).rgb;
-      // ink: relative curvature of 1/z (zero on planes, large at silhouettes)
-      float zc = viewZ(vUv);
-      float ic = 1.0 / zc;
-      float lap = 4.0 * ic
-        - 1.0 / viewZ(vUv + vec2(texel.x, 0.0)) - 1.0 / viewZ(vUv - vec2(texel.x, 0.0))
-        - 1.0 / viewZ(vUv + vec2(0.0, texel.y)) - 1.0 / viewZ(vUv - vec2(0.0, texel.y));
-      float edge = smoothstep(0.012, 0.04, abs(lap) * zc);
-      edge *= 1.0 - smoothstep(110.0, 150.0, zc); // lines fade with the fog
-      col = mix(col, ink, edge * inkAmount);
-      // grade: split tone, saturation, contrast
-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col *= mix(shadowTint, lightTint, smoothstep(0.02, 0.5, l));
-      l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, saturation);
-      col = (col - 0.18) * contrast + 0.18;
-      // vignette
-      vec2 v = vUv - 0.5;
-      col *= 1.0 - vignette * smoothstep(0.25, 0.85, dot(v, v) * 2.2);
-      gl_FragColor = vec4(max(col, 0.0), 1.0);
+      vec2 px = floor(vUv * lowSize);
+      vec3 c = texture2D(tLow, (px + 0.5) / lowSize).rgb;
+      c = pow(max(c, 0.0), vec3(1.0 / 2.2));                 // to display gamma before quantizing
+      c += (hash(px + fract(time) * 91.0) - 0.5) * grain;    // film/video grain per low-res pixel
+      c = floor(c * levels + 0.5 + bayer(px)) / levels;      // 15-bit colour with ordered dither
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`,
 };
 
 export function createLook(renderer, scene, camera) {
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.15;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5)); // post effects are per pixel; 1.5 is sharp enough on phones
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.setPixelRatio(1); // the output is chunky pixels anyway
+  const rt = new THREE.WebGLRenderTarget(16, 16, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, type: THREE.HalfFloatType });
+  rt.depthBuffer = true;
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ ...PS1Pass, depthTest: false, depthWrite: false }));
+  quad.frustumCulled = false;
+  const postScene = new THREE.Scene(); postScene.add(quad);
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const u = quad.material.uniforms;
+  u.tLow.value = rt.texture;
 
-  const size = new THREE.Vector2();
-  renderer.getDrawingBufferSize(size);
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType });
-  rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
-  rt.depthTexture.type = THREE.UnsignedIntType;
-  const composer = new EffectComposer(renderer, rt);
-  // the second buffer needs its own depth texture (sharing one makes a feedback loop)
-  composer.renderTarget2.depthTexture = new THREE.DepthTexture(size.x, size.y);
-  composer.renderTarget2.depthTexture.type = THREE.UnsignedIntType;
-  renderer.info.autoReset = false; // count the scene pass, not just the last post pass
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.55, 0.45, 0.82);
-  composer.addPass(bloom);
-  const grade = new ShaderPass(InkGrade);
-  composer.addPass(grade);
-  composer.addPass(new OutputPass());
+  let low = LOW;
+  const view = new THREE.Vector2(), cur = new THREE.Vector2();
+  function syncSize() {
+    renderer.getSize(cur);
+    if (cur.x === view.x && cur.y === view.y && u.lowSize.value.y > 0 && look._low === low) return;
+    view.copy(cur); look._low = low;
+    const s = low / Math.min(cur.x, cur.y);
+    const w = Math.max(1, Math.round(cur.x * s)), h = Math.max(1, Math.round(cur.y * s));
+    rt.setSize(w, h);
+    u.lowSize.value.set(w, h);
+    ps1Grid.value.set(w * SNAP * 0.5, h * SNAP * 0.5);
+    look.lowW = w; look.lowH = h;
+  }
+
+  // materials are created all over the codebase: give each one the shared grid uniform as it appears
+  let scanT = 0;
+  function adoptMaterials() {
+    scene.traverse((o) => {
+      const m = o.material; if (!m) return;
+      if (Array.isArray(m)) m.forEach(shareGrid); else shareGrid(m);
+    });
+  }
 
   const look = {
-    quality: 'high', bloom, grade, composer,
+    quality: 'high', lowW: 0, lowH: 0, _low: 0,
     render() {
       renderer.info.reset();
-      if (look.quality === 'low') { renderer.render(scene, camera); return; }
       syncSize();
-      const u = grade.uniforms;
-      u.tDepth.value = composer.readBuffer.depthTexture;
-      u.near.value = camera.near; u.far.value = camera.far;
-      composer.render();
+      if ((scanT -= 1) <= 0) { adoptMaterials(); scanT = 30; }
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
       look.calls = renderer.info.render.calls;
+      renderer.setRenderTarget(null);
+      u.time.value = performance.now() / 1000;
+      renderer.render(postScene, postCam);
       sample();
     },
-    // ART_DIRECTION.md lighting: cool moon key, blue sky fill, warm sodium bounce from the streets
+    setQuality(q) { look.quality = q; low = q === 'low' ? Math.round(LOW * 0.75) : LOW; },
+    // ART_DIRECTION.md lighting: cool moon, magenta/cyan neon spill, short fog
     applyLighting() {
       const L = G.lights; if (!L) return;
-      L.sun.color.set(0xdfe6ff); L.sun.intensity = 1.5; L.sun.position.set(-30, 60, 24);
-      L.hemi.color.set(0x8796e0); L.hemi.groundColor.set(0x4a2e3a); L.hemi.intensity = 1.25;
-      scene.background.set(0x0d1030);
-      if (scene.fog) { scene.fog.color.set(0x0d1030); }
-    },
-    setQuality(q) {
-      look.quality = q;
-      bloom.enabled = q === 'high';
-      renderer.toneMapping = q === 'low' ? THREE.NoToneMapping : THREE.NeutralToneMapping;
+      L.sun.color.set(0xc8d0ff); L.sun.intensity = 1.1; L.sun.position.set(-30, 60, 24);
+      L.hemi.color.set(0x6a5cff); L.hemi.groundColor.set(0x5a2040); L.hemi.intensity = 1.2;
+      scene.background = new THREE.Color(0x0a0618);
+      scene.fog = new THREE.Fog(0x0a0618, 45, 105);
     },
   };
+  renderer.info.autoReset = false;
 
-  // keep the composer the size of the drawing buffer (renderer.js owns resizing)
-  const cur = new THREE.Vector2();
-  function syncSize() {
-    renderer.getDrawingBufferSize(cur);
-    if (cur.x === size.x && cur.y === size.y) return;
-    size.copy(cur);
-    composer.setPixelRatio(1);
-    composer.setSize(size.x, size.y);
-    grade.uniforms.texel.value.set(1 / size.x, 1 / size.y);
-  }
-  size.set(0, 0); syncSize();
-
-  // auto quality: average frame time over 3 s of play; step down if slow
-  let acc = 0, n = 0, lastT = 0, steps = 0;
+  // auto quality: if frames run slow for 3 s of play, drop the internal resolution once
+  let acc = 0, n = 0, lastT = 0, stepped = false;
   function sample() {
     const auto = (G.save?.settings?.quality || 'auto') === 'auto';
     const t = performance.now();
-    if (!auto || G.state !== 'play' || !lastT || G.debug?.fast > 1) { lastT = t; acc = 0; n = 0; return; }
+    if (!auto || stepped || G.state !== 'play' || !lastT || G.debug?.fast > 1) { lastT = t; acc = 0; n = 0; return; }
     acc += Math.min(100, t - lastT); n++; lastT = t;
     if (acc < 3000) return;
-    const avg = acc / n; acc = 0; n = 0;
-    if (avg < 22 || steps >= 3) return;
-    steps++;
-    if (steps === 1) renderer.setPixelRatio(Math.min(renderer.getPixelRatio(), 1));
-    else if (steps === 2) { bloom.enabled = false; }
-    else look.setQuality('low');
-    window.dispatchEvent(new Event('resize'));
+    if (acc / n > 22) { stepped = true; look.setQuality('low'); }
+    acc = 0; n = 0;
   }
 
   const q = G.save?.settings?.quality;
