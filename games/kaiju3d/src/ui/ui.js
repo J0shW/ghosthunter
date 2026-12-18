@@ -1,14 +1,21 @@
-// All DOM UI, styled as the on-air graphics of KTV 8, a 1990s Japanese TV channel covering
-// the kaiju attack live (see ART_DIRECTION.md: "KAIJU EMERGENCY BROADCAST"). OWNER: ui & audio agent.
+// All DOM UI. Two languages, both from 1997 (see ART_DIRECTION.md):
+//  * in-game: the on-air graphics of KTV 8, a Japanese TV channel covering the kaiju attack
+//    live (LIVE tag, timecode, ticker, lower thirds, emergency alerts);
+//  * menus: a PlayStation-era game menu. Text-first lists in dark blue dithered windows with
+//    notched bevel frames (9-slice pixel canvases), a pointing-hand cursor, bitmap fonts at
+//    whole-number sizes with 1-pixel hard shadows, controller prompts at the bottom
+//    ("✕ SELECT  ○ BACK" drawn as pixel glyphs), PRESS START, a memory-card save line.
+// OWNER: ui & audio agent.
 //
 // Interface: createUI(startRun) -> ui; ui.update(realDt) every frame; G.ui = ui.
 // Screens follow G.state: title, select, lab, play, levelup, chest, paused, over, win.
 // Also: ui.banner(text, kind, sub) for one-off announcements ('wave' | 'warn' | 'good'),
 //       ui.news(en, ja) to push a headline into the bottom ticker,
-//       ui.lowerThird(en, ja, tag, kind) for a caption.
+//       ui.lowerThird(en, ja, tag, kind) for a caption, ui.wobble(strength) for a VHS wobble.
+// Menus: every selectable row has data-nav (cursor order = DOM order) and data-act. Rows with
+// data-two need a second tap to confirm (offers, lab); keys/pad confirm at once.
 // The HUD is updated cheaply: every write goes through a cache and only touches the DOM
-// when the value changed. No emoji, no glows, no rounded or gradient buttons: pixel fonts,
-// square bevelled boxes, hard offset shadows, pixel icons (icons.js).
+// when the value changed. No emoji, no glows, no rounded or gradient buttons.
 
 import { G, RUN_LENGTH } from '../core/game.js';
 import { writeSave } from '../core/save.js';
@@ -18,7 +25,10 @@ import { CHARACTERS } from '../content/characters.js';
 import { WEAPON_DEFS, MAX_WEAPONS } from '../systems/arsenal.js';
 import { ITEM_DEFS } from '../content/items.js';
 import { LAB, buyLab } from '../content/lab.js';
-import { RARITY_COL, weaponIcon, itemIcon, labIcon, glyphIcon, choiceIcon, ditherVignette, noiseURL, stripesURL, scanlineURL } from './icons.js';
+import {
+  RARITY_COL, weaponIcon, itemIcon, labIcon, glyphIcon, choiceIcon, ditherVignette, noiseURL, stripesURL, scanlineURL,
+  frameURL, windowFillURL, handURL, padURL, cardURL, plateURL,
+} from './icons.js';
 import './fonts/fonts.css';
 
 // portraits are drawn by the characters module (optional; a broadcast plate is the fallback)
@@ -59,6 +69,7 @@ const fmtNum = (n) => { n = Math.round(n || 0); return n >= 1e6 ? (n / 1e6).toFi
 const img = (src, cls = 'pi') => `<img class="${cls}" src="${src}" alt="" draggable="false">`;
 const ja = (s) => (s ? `<span class="ja">${esc(s)}</span>` : '');
 const waveJa = (label) => { for (const [re, j] of WAVE_JA) { const m = String(label).match(re); if (m) return typeof j === 'function' ? j(m) : j; } return '速報'; };
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 function el(tag, cls, html) {
   const e = document.createElement(tag);
@@ -93,10 +104,18 @@ export function createUI(startRun) {
     noise: noiseURL(96, 72, 7), noise2: noiseURL(96, 72, 13), band: noiseURL(128, 6, 3),
     caution: stripesURL('#ffd400', '#0a0618', 6), alert: stripesURL('#e01b24', '#f4f1e8', 6),
   };
-  root.style.setProperty('--pat-caution', `url(${PAT.caution})`);
-  root.style.setProperty('--pat-alert', `url(${PAT.alert})`);
-  root.style.setProperty('--pat-noise', `url(${PAT.noise})`);
-  root.style.setProperty('--pat-noise2', `url(${PAT.noise2})`);
+  const css = (k, url) => root.style.setProperty(k, `url(${url})`);
+  css('--pat-caution', PAT.caution); css('--pat-alert', PAT.alert); css('--pat-noise', PAT.noise); css('--pat-noise2', PAT.noise2);
+  for (const f of ['win', 'gold', 'red', 'grey', 'cyan']) css('--fr-' + f, frameURL(f));
+  css('--wfill', windowFillURL()); css('--wfill-red', windowFillURL([150, 20, 30], [30, 4, 12]));
+  css('--wfill-gold', windowFillURL([120, 92, 10], [24, 16, 4]));
+  css('--hand', handURL()); css('--mcard', cardURL());
+  css('--pad-x', padURL('cross')); css('--pad-o', padURL('circle')); css('--pad-t', padURL('triangle')); css('--pad-s', padURL('square'));
+  css('--pad-st', padURL('start')); css('--pad-d', padURL('dpad'));
+  css('--pl-sp', plateURL(30, 30, '#9c7d00', '#1a1426', 8)); css('--pl-sp-on', plateURL(30, 30, '#ffd400', '#3a2c00', 8));
+  css('--pl-da', plateURL(22, 22, '#3a4a9a', '#10122a', 5)); css('--pl-da-on', plateURL(22, 22, '#6a8cff', '#14205a', 5));
+  css('--pl-pa', plateURL(16, 16, '#8a8aa8', '#14205a', 3));
+  css('--pl-stick', plateURL(40, 40, '#8a8aa8', '#0a0618', 12)); css('--pl-knob', plateURL(16, 16, '#e4e4f0', '#8a8aa8', 4));
 
   // ---------------------------------------------------------------- layers
   // CRT overlay sits right above the canvas and below everything else
@@ -129,8 +148,8 @@ export function createUI(startRun) {
     <div class="vitals">
       <div class="lvbox"><small>LV</small><b>1</b></div>
       <div class="bars">
-        <div class="hpbar"><div class="lag"></div><div class="fill"></div><span class="lbl">HP<span class="ja">体力</span></span><span class="txt"></span></div>
-        <div class="xpbar"><div class="fill"></div></div>
+        <div class="hpbar"><div class="lag"></div><div class="fill"></div><span class="lbl">HP</span><span class="txt"></span></div>
+        <div class="xpbar"><div class="fill"></div><div class="flash"></div><span class="lbl">EXP</span><span class="xn"></span><span class="lvup">LEVEL UP!</span><div class="xppop"></div></div>
       </div>
       <div class="defcon"><b>DEFCON 5</b><span class="ja">警戒レベル5</span></div>
     </div>
@@ -144,9 +163,10 @@ export function createUI(startRun) {
     </div>
     <div class="arrows"></div>
     <div class="actions">
-      <button class="dashbtn" data-btn="dash"><span class="fill"></span><span class="lbl">DASH<span class="ja">回避</span></span></button>
-      <button class="specialbtn" data-btn="special"><span class="fill"></span><span class="lbl"><span class="sp-name">SPECIAL</span><span class="ja">必殺技</span><span class="sp-state">READY</span></span></button>
+      <button class="dashbtn" data-btn="dash"><span class="cool"><span></span></span><span class="lbl"><i class="pg s"></i>DASH</span></button>
+      <button class="specialbtn" data-btn="special"><span class="cool"><span></span></span><span class="lbl"><i class="pg t"></i><span class="sp-name">SPECIAL</span><span class="sp-state">READY</span></span></button>
     </div>
+    <div class="downed"><div class="dw-in"><b>KAIJU DOWN</b><span class="ja">怪獣 沈黙</span><small class="dw-by"></small></div></div>
     <div class="ticker">
       <div class="tk-tag">NEWS<span class="ja">速報</span></div>
       <div class="tk-win"><div class="tk-text"></div></div>
@@ -154,7 +174,7 @@ export function createUI(startRun) {
     </div>`;
   const q = (s, r = hud) => r.querySelector(s);
   const H = {
-    xpFill: q('.xpbar .fill'), lv: q('.lvbox b'), lvbox: q('.lvbox'),
+    xp: q('.xpbar'), xpFill: q('.xpbar .fill'), xpN: q('.xpbar .xn'), xpPop: q('.xppop'), lv: q('.lvbox b'), lvbox: q('.lvbox'),
     hp: q('.hpbar'), hpFill: q('.hpbar .fill'), hpLag: q('.hpbar .lag'), hpTxt: q('.hpbar .txt'),
     wslots: q('.wslots'), items: q('.items'),
     tcv: q('.tcv'), tcf: q('.tcf'), tc: q('.tc'), live: q('.live'),
@@ -162,12 +182,14 @@ export function createUI(startRun) {
     combo: q('.combo'), comboNum: q('.combo .cnum'), comboBar: q('.combo .cbar div'),
     kills: q('.kills b'), gold: q('.gold b'),
     bossbars: q('.bossbars'), arrows: q('.arrows'),
-    special: q('.specialbtn'), specialFill: q('.specialbtn .fill'), specialName: q('.sp-name'), specialState: q('.sp-state'),
-    dash: q('.dashbtn'), dashFill: q('.dashbtn .fill'),
+    special: q('.specialbtn'), specialCool: q('.specialbtn .cool span'), specialName: q('.sp-name'), specialState: q('.sp-state'),
+    dash: q('.dashbtn'), dashCool: q('.dashbtn .cool span'),
     tkWin: q('.tk-win'), tkText: q('.tk-text'),
+    downed: q('.downed'), downBy: q('.dw-by'),
   };
   let hpLagV = 1, wKey = '', iKey = '', slowT = 0;
-  const bossPool = [], arrowPool = [];
+  let xpAcc = 0, xpAccT = 0, xpFlashT = 0, lvUpT = 0;
+  const bossPool = [], arrowPool = [], crateArrows = [];
 
   function bossEl(i) {
     if (!bossPool[i]) {
@@ -180,6 +202,26 @@ export function createUI(startRun) {
   function arrowEl(i) {
     if (!arrowPool[i]) { const a = el('div', 'barrow', '<div class="tri"></div><span>!</span>'); H.arrows.appendChild(a); arrowPool[i] = a; }
     return arrowPool[i];
+  }
+  function crateArrowEl(i) {
+    if (!crateArrows[i]) { const a = el('div', 'barrow crate', `<div class="tri"></div>${img(glyphIcon('crate', '#ffd400'))}`); H.arrows.appendChild(a); crateArrows[i] = a; }
+    return crateArrows[i];
+  }
+  // place an edge arrow for world point (x,z); returns false when the point is on screen
+  function placeArrow(a, x, y, z, p) {
+    const sp = worldToScreen(x, y, z);
+    if (sp && !sp.off) { setClass(a, 'hide', true); return false; }
+    let nx, ny;
+    if (sp) { nx = sp.nx; ny = -sp.ny; } else { nx = x - p.x; ny = z - p.z; }
+    const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+    const W = innerWidth, Hh = innerHeight;
+    const m = 34, hw = W / 2 - m, hh = Hh / 2 - m - 50;
+    const k2 = Math.min(Math.abs(hw / (nx || 1e-6)), Math.abs(hh / (ny || 1e-6)));
+    const px = W / 2 + nx * k2, py = Hh / 2 + 10 + ny * k2;
+    setClass(a, 'hide', false);
+    setStyle(a, 'transform', `translate(${px.toFixed(0)}px,${py.toFixed(0)}px)`);
+    setStyle(a, '--a', `${Math.atan2(ny, nx).toFixed(2)}rad`);
+    return true;
   }
 
   function rebuildWeapons() {
@@ -206,11 +248,16 @@ export function createUI(startRun) {
   function updateHUD(dt) {
     const r = G.run, p = G.player;
     if (!r || !p) return;
-    // xp + level
-    setStyle(H.xpFill, 'transform', `scaleX(${Math.min(1, r.xp / (r.xpNext || 1)).toFixed(3)})`);
+    // xp + level: fill snapped to whole pixels of a segmented gauge
+    const xpF = clamp01(r.xp / (r.xpNext || 1));
+    setStyle(H.xpFill, 'transform', `scaleX(${(Math.floor(xpF * 40) / 40).toFixed(3)})`);
+    setText(H.xpN, `${Math.floor(r.xp)}/${Math.round(r.xpNext || 0)}`);
     setText(H.lv, String(r.level));
+    if (xpAccT > 0) { xpAccT -= dt; if (xpAccT <= 0) xpAcc = 0; }
+    if (xpFlashT > 0) xpFlashT -= dt;
+    if (lvUpT > 0) { lvUpT -= dt; if (lvUpT <= 0) setClass(H.xp, 'lvl', false); }
     // hp with trailing "lag" bar
-    const maxHp = p.stats?.maxHp || 100, hpF = Math.max(0, Math.min(1, p.hp / maxHp));
+    const maxHp = p.stats?.maxHp || 100, hpF = clamp01(p.hp / maxHp);
     hpLagV = hpLagV > hpF ? Math.max(hpF, hpLagV - dt * 0.6) : hpF;
     setStyle(H.hpFill, 'transform', `scaleX(${hpF.toFixed(3)})`);
     setStyle(H.hpLag, 'transform', `scaleX(${hpLagV.toFixed(3)})`);
@@ -242,18 +289,22 @@ export function createUI(startRun) {
     setClass(H.combo, 'on', showCombo);
     if (showCombo) {
       setText(H.comboNum, `x${r.combo} COMBO`);
-      setStyle(H.comboBar, 'transform', `scaleX(${Math.max(0, Math.min(1, r.comboTimer / 3)).toFixed(2)})`);
+      setStyle(H.comboBar, 'transform', `scaleX(${clamp01(r.comboTimer / 3).toFixed(2)})`);
       setClass(H.combo, 'hot', r.combo >= 20);
     }
-    // special + dash: flat fill rising from the bottom
-    const sc = Math.max(0, Math.min(1, p.specialCharge ?? 1));
-    setStyle(H.specialFill, 'transform', `scaleY(${sc.toFixed(3)})`);
+    // special + dash plates: the dark cooldown shutter drops in 3 px (one plate pixel) steps
+    const sc = clamp01(p.specialCharge ?? 1);
+    setStyle(H.specialCool, 'height', `${Math.ceil((1 - sc) * 22) * 3}px`);
     setClass(H.special, 'ready', sc >= 1);
     setText(H.specialName, (p.def?.special?.name || 'SPECIAL').toUpperCase());
     setText(H.specialState, sc >= 1 ? 'READY' : Math.floor(sc * 100) + '%');
     const hasDash = typeof p.dashCharge === 'number';
     setClass(H.dash, 'hide', !hasDash);
-    if (hasDash) { const dc = Math.max(0, Math.min(1, p.dashCharge)); setStyle(H.dashFill, 'transform', `scaleY(${dc.toFixed(3)})`); setClass(H.dash, 'ready', dc >= 1); }
+    if (hasDash) { const dc = clamp01(p.dashCharge); setStyle(H.dashCool, 'height', `${Math.ceil((1 - dc) * 14) * 3}px`); setClass(H.dash, 'ready', dc >= 1); }
+    // death beat: hide the buttons, show who did it
+    const dying = (G.dying || 0) > 0;
+    setClass(hud, 'dying', dying);
+    if (dying) setText(H.downBy, r.killedBy ? `DOWNED BY ${String(r.killedBy).toUpperCase()}` : 'SIGNAL LOST');
     // weapons / items (checked a few times a second)
     slowT -= dt;
     if (slowT <= 0) {
@@ -271,29 +322,24 @@ export function createUI(startRun) {
       const e = bossEl(n++);
       setClass(e, 'hide', false);
       setClass(e, 'final', !!b.def.final);
-      const f = Math.max(0, Math.min(1, b.hp / (b.maxHp || 1)));
+      const f = clamp01(b.hp / (b.maxHp || 1));
       e._lagV = e._lagV > f ? Math.max(f, e._lagV - dt * 0.4) : f;
       setText(e._name, (b.def.name || 'BOSS').toUpperCase());
       setText(e._tag, b.def.final ? 'FINAL' : 'TARGET');
       setStyle(e._fill, 'transform', `scaleX(${f.toFixed(3)})`);
       setStyle(e._lag, 'transform', `scaleX(${e._lagV.toFixed(3)})`);
-      // off-screen arrow for this boss
-      const a = arrowEl(n - 1);
-      const sp = worldToScreen(b.x, (b.y || 0) + 2, b.z);
-      if (sp && !sp.off) { setClass(a, 'hide', true); continue; }
-      let nx, ny;
-      if (sp) { nx = sp.nx; ny = -sp.ny; } else { nx = b.x - p.x; ny = b.z - p.z; }
-      const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
-      const W = innerWidth, Hh = innerHeight;
-      const m = 34, hw = W / 2 - m, hh = Hh / 2 - m - 50;
-      const k2 = Math.min(Math.abs(hw / (nx || 1e-6)), Math.abs(hh / (ny || 1e-6)));
-      const x = W / 2 + nx * k2, y = Hh / 2 + 10 + ny * k2;
-      setClass(a, 'hide', false);
-      setStyle(a, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px)`);
-      setStyle(a, '--a', `${Math.atan2(ny, nx).toFixed(2)}rad`);
+      placeArrow(arrowEl(n - 1), b.x, (b.y || 0) + 2, b.z, p);
     }
     for (let j = n; j < bossPool.length; j++) setClass(bossPool[j], 'hide', true);
     for (let j = n; j < arrowPool.length; j++) setClass(arrowPool[j], 'hide', true);
+    // supply crates on the ground
+    const pl = G.pickups?.list || [];
+    let c = 0;
+    for (let j = 0; j < pl.length && c < 3; j++) {
+      const pk = pl[j]; if (pk.kind !== 'chest') continue;
+      placeArrow(crateArrowEl(c++), pk.x, 1, pk.z, p);
+    }
+    for (let j = c; j < crateArrows.length; j++) setClass(crateArrows[j], 'hide', true);
   }
 
   // joystick visual
@@ -304,7 +350,7 @@ export function createUI(startRun) {
     if (on) {
       setStyle(stickBase, 'transform', `translate(${s.ox | 0}px,${s.oy | 0}px)`);
       let dx = s.x - s.ox, dy = s.y - s.oy; const l = Math.hypot(dx, dy); if (l > 56) { dx *= 56 / l; dy *= 56 / l; }
-      setStyle(stickKnob, 'transform', `translate(${dx | 0}px,${dy | 0}px)`);
+      setStyle(stickKnob, 'transform', `translate(${(dx / 3 | 0) * 3}px,${(dy / 3 | 0) * 3}px)`);
     }
   }
 
@@ -361,7 +407,7 @@ export function createUI(startRun) {
   }
   function updateCaptions(dt) {
     const live = G.state === 'play';
-    setClass(bannerBox, 'hide', !live);
+    setClass(bannerBox, 'hide', !live || (G.dying || 0) > 0);
     setClass(alertBox, 'hide', !live);
     if (G.state !== 'play') return;
     ltT -= dt; alT -= dt;
@@ -396,7 +442,7 @@ export function createUI(startRun) {
 
   // ---------------------------------------------------------------- events
   const ev = G.events;
-  let startT = 0, lastHeal = -9;
+  let lastHeal = -9, dyingSeen = false;
   ev.on('waveEvent', (label, opt) => {
     const s = String(label);
     lowerThird(s, opt?.ja || waveJa(s), 'BREAKING', 'wave');
@@ -413,9 +459,14 @@ export function createUI(startRun) {
   });
   ev.on('bossKilled', (e) => {
     if (e?.def?.final) return;
-    lowerThird(`${(e?.def?.name || 'TARGET').toUpperCase()} DESTROYED`, '新型兵器 撃破 ・ 補給物資を確認', 'REPORT', 'good', glyphIcon('crate', '#a89a6a'));
+    lowerThird(`${(e?.def?.name || 'TARGET').toUpperCase()} DESTROYED`, '新型兵器 撃破', 'REPORT', 'good', glyphIcon('skull', '#f4f1e8'));
     news(`DEFENSE CORPS LOSES ${(e?.def?.name || 'PROTOTYPE').toUpperCase()}`, '兵器 撃破', true);
     wobble(0.8);
+  });
+  ev.on('chestDropped', () => {
+    if (!G.run || G.state !== 'play') return;
+    lowerThird('SUPPLY DROP: CRATE ON THE GROUND', '補給物資 ・ 回収せよ', 'SUPPLY', 'supply', glyphIcon('crate', '#ffd400'));
+    news('SUPPLY CRATE SIGHTED. FOLLOW THE YELLOW MARKER', '補給物資', true);
   });
   ev.on('weaponEvolved', (from, into) => {
     const d = WEAPON_DEFS[into];
@@ -443,7 +494,14 @@ export function createUI(startRun) {
     const mx = G.player?.stats?.maxHp || 100;
     if (amount >= mx * 0.08) wobble(Math.min(1.4, amount / mx * 6));
   });
-  ev.on('levelUp', () => restartAnim(H.lvbox, 'pop'));
+  // XP feedback: the gauge flashes and a "+n" pops at its end (gains within 0.6 s add up)
+  ev.on('xpGained', (n) => {
+    const v = (n || 0) * (G.player?.stats?.growth || 1);
+    xpAcc = (xpAccT > 0 ? xpAcc : 0) + v; xpAccT = 0.6;
+    setText(H.xpPop, `+${Math.max(1, Math.round(xpAcc))}`);
+    if (xpFlashT <= 0) { xpFlashT = 0.12; restartAnim(H.xp, 'gain'); restartAnim(H.xpPop, 'go'); }
+  });
+  ev.on('levelUp', () => { restartAnim(H.lvbox, 'pop'); setClass(H.xp, 'lvl', true); lvUpT = 1.6; });
   let bAnn = 0, kAnn = 0;
   ev.on('buildingDown', () => { const b = G.run?.buildings || 0; if (b >= bAnn + 25) { bAnn = b - (b % 25); news(`${b} BUILDINGS DESTROYED`, `建物${b}棟 倒壊`); } });
   ev.on('enemyKilled', () => { const k = G.run?.kills || 0; if (k >= kAnn + 500) { kAnn = k - (k % 500); news(`DEFENSE CORPS LOSSES PASS ${k}`, `被害 ${k}`); } });
@@ -451,7 +509,8 @@ export function createUI(startRun) {
   ev.on('runStart', () => {
     ltQ.length = 0; alQ.length = 0; ltEl?.remove(); alEl?.remove(); ltEl = alEl = null; ltT = alT = 0;
     hpLagV = 1; wKey = iKey = ''; for (const b of bossPool) b._lagV = 1;
-    bAnn = 0; kAnn = 0; tk.q.length = 0; tk.started = false; startT = G.time;
+    bAnn = 0; kAnn = 0; tk.q.length = 0; tk.started = false; xpAcc = 0; xpAccT = 0; lvUpT = 0; dyingSeen = false;
+    setClass(H.xp, 'lvl', false);
     const d = CHARACTERS[G.run?.characterId] || {};
     lowerThird(`LIVE: ${(d.name || 'KAIJU').toUpperCase()} SIGHTED DOWNTOWN`, `${CHAR_JA[d.id] || '巨大生物'} 市街地に出現`, 'LIVE', 'wave');
     news(`WE ARE LIVE: ${(d.name || 'KAIJU').toUpperCase()} MAKES LANDFALL`, '生中継', true);
@@ -505,20 +564,30 @@ export function createUI(startRun) {
   }
   function portraitHTML(id, size, locked) {
     const d = CHARACTERS[id] || {};
-    if (locked) return `<div class="portrait nosig" style="--c:${hex(d.color)}"><div class="ns">NO SIGNAL<span class="ja">信号なし</span></div>${img(glyphIcon('lock', '#f4f1e8'), 'pi lockic')}</div>`;
+    if (locked) return `<div class="portrait nosig" style="--c:${hex(d.color)}"><div class="ns">NO SIGNAL</div>${img(glyphIcon('lock', '#f4f1e8'), 'pi lockic')}</div>`;
     const url = portraitURL(id, size);
     if (url) return `<div class="portrait" style="--c:${hex(d.color)}"><img class="pimg" src="${url}" alt="" draggable="false"></div>`;
-    return `<div class="portrait plate" data-pk="${id}|${size}" style="--c:${hex(d.color)}"><b>${esc((d.name || id)[0])}</b><span class="ja">${esc(CHAR_JA[id] || '')}</span></div>`;
+    return `<div class="portrait plate" data-pk="${id}|${size}" style="--c:${hex(d.color)}"><b>${esc((d.name || id)[0])}</b></div>`;
   }
 
-  // ---------------------------------------------------------------- screens
+  // ---------------------------------------------------------------- menu kit
   let shown = null, selChar = G.save.lastChar && CHARACTERS[G.save.lastChar] ? G.save.lastChar : 'rex';
   let showSettings = false, banishMode = false, offerRef = null, offerChoicesRef = null, chestReadyAt = 0, quitArm = false, chestTimer = 0;
+  let titlePhase = 'press', navI = 0, armed = -1, navDesc = [], offerOpenT = 0, saveTimer = 0;
 
   const sfx = (n, o) => G.audio?.sfx?.(n, o);
   const isUnlocked = (id) => (G.save.unlocked || []).includes(id);
-  const btn = (act, en, jaTxt, cls = '', extra = '') => `<button class="btn ${cls}" data-act="${act}" ${extra}><span class="en">${en}</span>${jaTxt ? `<span class="ja">${esc(jaTxt)}</span>` : ''}</button>`;
-  const head = (en, jaTxt, cls = '') => `<div class="phead ${cls}"><b>${en}</b>${ja(jaTxt)}</div>`;
+  // a framed window; kinds: win (blue), gold, red, grey
+  const win = (cls, inner, kind = 'win', extra = '') => `<div class="win ${cls}" data-f="${kind}" ${extra}>${inner}</div>`;
+  // a command-menu row: big bitmap caps, optional Japanese beneath, optional right-hand value
+  const mi = (act, en, jaTxt = '', opt = {}) => `<button class="mi${opt.cls ? ' ' + opt.cls : ''}" data-nav data-act="${act}"${opt.attrs ? ' ' + opt.attrs : ''}${opt.back ? ' data-back' : ''}>
+      <span class="mt"><b>${en}</b>${jaTxt ? `<span class="ja">${esc(jaTxt)}</span>` : ''}</span>${opt.right ? `<span class="mr">${opt.right}</span>` : ''}</button>`;
+  const winHead = (en, jaTxt, kind = 'win', right = '') => win('whead', `<b>${en}</b>${ja(jaTxt)}${right ? `<span class="wr">${right}</span>` : ''}`, kind);
+  // the controller prompt line ("✕ SELECT  ○ BACK"); entries are tappable when they carry an act
+  const PADK = { x: 'pg x', o: 'pg o', t: 'pg t', s: 'pg s', st: 'pg st', d: 'pg d' };
+  const prompts = (list) => `<div class="prompts">${list.map(([k, txt, act]) => `<span class="pr"${act ? ` data-act="${act}"` : ''}><i class="${PADK[k]}"></i>${txt}</span>`).join('')}</div>`;
+  const bio = (n) => `<span class="bio">${img(glyphIcon('helix', '#5ff07a'))}${fmtNum(n)}</span>`;
+  const pips = (max, cur, next = -1) => (max > 1 && max <= 12 ? `<span class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < cur ? 'f' : k === next ? 'n' : ''}"></i>`).join('')}</span>` : '');
 
   function logo() {
     return `<div class="logo">
@@ -529,26 +598,62 @@ export function createUI(startRun) {
     </div>`;
   }
 
-  function settingsHTML() {
+  // options as menu rows: a 10-block level bar or a row of words, left/right changes them
+  function optionRows() {
     const s = settings();
-    const seg = (key, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<button data-act="set" data-k="${key}" data-v="${v}" class="${String(cur ?? s[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-    const slider = (key, en, jaTxt, def) => `<label class="srow"><span class="sl">${en}${ja(jaTxt)}</span><input type="range" min="0" max="1" step="0.05" value="${s[key] ?? def}" data-k="${key}"></label>`;
-    return `<div class="settings">
-      ${slider('sfx', 'SFX', '効果音', 0.8)}
-      ${slider('music', 'MUSIC', '音楽', 0.5)}
-      <div class="srow"><span class="sl">SHAKE${ja('画面振動')}</span>${seg('shake', [[0, 'OFF'], [0.5, 'LOW'], [1, 'FULL']])}</div>
-      <div class="srow"><span class="sl">DAMAGE NUMBERS${ja('ダメージ表示')}</span>${seg('damageNumbers', [[true, 'ON'], [false, 'OFF']])}</div>
-      <div class="srow"><span class="sl">CRT EFFECT${ja('ブラウン管')}</span>${seg('crt', [[true, 'ON'], [false, 'OFF']], crtOn())}</div>
-    </div>`;
+    const bar = (key, def) => {
+      const v = Math.round((s[key] ?? def) * 10);
+      return `<span class="obar">${Array.from({ length: 10 }, (_, i) => `<i data-act="set" data-k="${key}" data-v="${((i + 1) / 10).toFixed(1)}" class="${i < v ? 'f' : ''}"></i>`).join('')}</span><span class="onum">${p2(v)}</span>`;
+    };
+    const words = (key, opts, cur) => `<span class="owords">${opts.map(([v, l]) => `<i data-act="set" data-k="${key}" data-v="${v}" class="${String(cur ?? s[key]) === String(v) ? 'on' : ''}">${l}</i>`).join('')}</span>`;
+    const row = (key, en, jaTxt, right, kind) => `<div class="mi orow" data-nav data-opt="${key}" data-kind="${kind}"><span class="mt"><b>${en}</b><span class="ja">${jaTxt}</span></span><span class="mr">${right}</span></div>`;
+    return row('sfx', 'SOUND FX', '効果音', bar('sfx', 0.8), 'bar')
+      + row('music', 'MUSIC', '音楽', bar('music', 0.5), 'bar')
+      + row('shake', 'SHAKE', '画面振動', words('shake', [[0, 'OFF'], [0.5, 'LOW'], [1, 'FULL']], s.shake ?? 1), 'w')
+      + row('damageNumbers', 'DAMAGE', 'ダメージ表示', words('damageNumbers', [[true, 'ON'], [false, 'OFF']], s.damageNumbers ?? true), 'w')
+      + row('crt', 'CRT', 'ブラウン管', words('crt', [[true, 'ON'], [false, 'OFF']], crtOn()), 'w');
+  }
+  function adjustOption(rowEl, d) {
+    const key = rowEl.dataset.opt, s = settings();
+    if (rowEl.dataset.kind === 'bar') {
+      s[key] = Math.max(0, Math.min(1, Math.round(((s[key] ?? 0.5) + d * 0.1) * 10) / 10));
+      G.audio?.setVolumes?.(); if (key === 'sfx') sfx('xp');
+    } else {
+      const opts = [...rowEl.querySelectorAll('[data-v]')].map((n) => n.dataset.v);
+      const cur = opts.findIndex((v) => String(v) === String(key === 'crt' ? crtOn() : s[key]));
+      let v = opts[(Math.max(0, cur) + d + opts.length) % opts.length];
+      v = v === 'true' ? true : v === 'false' ? false : +v;
+      s[key] = v; sfx('click');
+    }
+    writeSave(G.save); refreshScreen();
   }
 
+  // ----- title
   function renderTitle() {
     const s = G.save, t = s.totals || {};
     let bestT = 0, bestS = 0;
     for (const id in s.best || {}) { bestT = Math.max(bestT, s.best[id].time || 0); bestS = Math.max(bestS, s.best[id].score || 0); }
     const bars = ['#c0c0c0', '#c0c000', '#00c0c0', '#00c000', '#c000c0', '#c00000', '#0000c0'];
     const mid = ['#0000c0', '#131313', '#c000c0', '#131313', '#00c0c0', '#131313', '#c0c0c0'];
-    screen.innerHTML = `<div class="page title-page">
+    let body;
+    if (titlePhase === 'press') {
+      body = `<div class="press"><b>PRESS START</b><span class="ja">スタートボタンを押してください</span></div>
+        <div class="legal">&copy;1997 KTV 8 / KAIJU WORKS<br>ALL RIGHTS RESERVED</div>`;
+    } else if (showSettings) {
+      body = winHead('OPTIONS', 'オプション') + win('wlist', optionRows() + mi('toggleSettings', 'EXIT', '戻る', { back: 1 }))
+        + prompts([['d', 'CHANGE'], ['o', 'BACK', 'toggleSettings']]);
+    } else {
+      body = win('wlist tmenu', mi('toSelect', 'START BROADCAST', '放送開始')
+          + mi('toLab', 'GENE LAB', '遺伝子研究所', { right: bio(s.biomass) })
+          + mi('toggleSettings', 'OPTIONS', 'オプション'))
+        + win('records', `<div class="rh">RATINGS<span class="ja">記録</span></div>
+          <div class="rr"><span>BEST TIME</span><i></i><b>${fmtTime(bestT)}</b></div>
+          <div class="rr"><span>BEST SCORE</span><i></i><b>${fmtNum(bestS)}</b></div>
+          <div class="rr"><span>WINS/RUNS</span><i></i><b>${t.wins || 0}/${t.runs || 0}</b></div>
+          <div class="rr"><span>TOTAL KILLS</span><i></i><b>${fmtNum(t.kills)}</b></div>`, 'grey')
+        + prompts([['x', 'SELECT'], ['d', 'MOVE']]);
+    }
+    screen.innerHTML = `<div class="page title-page${titlePhase === 'press' ? ' pressing' : ''}"${titlePhase === 'press' ? ' data-act="pressStart"' : ''}>
       <div class="testcard">
         <div class="tbars">${bars.map((c) => `<i style="background:${c}"></i>`).join('')}</div>
         <div class="tmid">${mid.map((c) => `<i style="background:${c}"></i>`).join('')}</div>
@@ -556,98 +661,87 @@ export function createUI(startRun) {
         <div class="tc-plate">${logo()}</div>
         <div class="tc-clock"><span class="rec"><i></i>STANDBY</span><span class="ja">試験放送</span></div>
       </div>
-      <div class="title-menu scroll">
-        ${btn('toSelect', 'START BROADCAST', '放送開始', 'big primary')}
-        <div class="btnrow">
-          ${btn('toLab', `GENE LAB <small class="bio">${img(glyphIcon('helix', '#5ff07a'))}${fmtNum(s.biomass)}</small>`, '遺伝子研究所')}
-          ${btn('toggleSettings', 'SETTINGS', '設定', showSettings ? 'on' : '')}
-        </div>
-        ${showSettings ? settingsHTML() : ''}
-        <div class="records">
-          <div class="rec-h">RATINGS<span class="ja">記録</span></div>
-          <div class="rr"><span>BEST TIME</span><i></i><b>${fmtTime(bestT)}</b></div>
-          <div class="rr"><span>BEST SCORE</span><i></i><b>${fmtNum(bestS)}</b></div>
-          <div class="rr"><span>WINS / RUNS</span><i></i><b>${t.wins || 0} / ${t.runs || 0}</b></div>
-          <div class="rr"><span>TOTAL KILLS</span><i></i><b>${fmtNum(t.kills)}</b></div>
-        </div>
-        <div class="tfoot">KTV 8 · BROADCAST 1997 · ENTER = START</div>
-      </div>
+      <div class="title-menu">${body}</div>
     </div>`;
   }
 
-  function charStatChips(def) {
-    const chips = [];
+  // ----- character select
+  function charStats(def) {
+    const rows = [];
     const st = def.stats || {};
-    chips.push(`<span class="chip">${Math.round(st.maxHp ?? STAT_DEFS.maxHp.base)} HP</span>`);
-    if (def.speed) chips.push(`<span class="chip">SPD ${def.speed}</span>`);
+    rows.push(`<span class="cs">HP <b>${Math.round(st.maxHp ?? STAT_DEFS.maxHp.base)}</b></span>`);
+    if (def.speed) rows.push(`<span class="cs">SPD <b>${def.speed}</b></span>`);
     for (const k in st) {
       if (k === 'maxHp' || !STAT_DEFS[k]) continue;
       const d = STAT_DEFS[k];
       const v = d.kind === 'mult' ? st[k] / (d.base || 1) - 1 : st[k] - d.base;
       if (Math.abs(v) < 1e-6) continue;
-      const txt = describeMods({ [k]: v })[0];
       const good = d.lowerIsBetter ? v < 0 : v > 0;
-      chips.push(`<span class="chip ${good ? 'up' : 'down'}">${esc(txt)}</span>`);
+      rows.push(`<span class="cs ${good ? 'up' : 'down'}">${esc(describeMods({ [k]: v })[0])}</span>`);
     }
-    return chips.join('');
+    return rows.join('');
   }
-
   function renderSelect() {
     loadPortraits();
     const ids = Object.keys(CHARACTERS);
     if (!isUnlocked(selChar) || !CHARACTERS[selChar]) selChar = ids.find(isUnlocked) || ids[0];
     const cards = ids.map((id, i) => {
-      const d = CHARACTERS[id], un = isUnlocked(id), b = G.save.best?.[id];
+      const d = CHARACTERS[id], un = isUnlocked(id);
       return `<button class="ccard${un ? '' : ' locked'}${id === selChar ? ' sel' : ''}" data-act="pickChar" data-id="${id}" style="--c:${hex(d.color)}">
         ${portraitHTML(id, 96, !un)}
-        <div class="cname"><span class="cnum">${p2(i + 1)}</span>${esc(un ? d.name || id : '???')}</div>
-        <div class="ctitle">${un ? (b ? `${b.won ? 'WON · ' : 'BEST '}${fmtTime(b.time)}` : esc(d.title || '')) : esc(d.unlock?.text || 'Locked')}</div>
+        <span class="cname">${un ? esc(d.name || id) : '?????'}</span>
       </button>`;
     }).join('');
     const d = CHARACTERS[selChar] || {};
     const wd = WEAPON_DEFS[d.weapon] || {};
     const b = G.save.best?.[selChar];
     screen.innerHTML = `<div class="page select-page">
-      <div class="topbar"><button class="btn back" data-act="toTitle" aria-label="Back">${img(glyphIcon('back', '#f4f1e8'))}</button>${head('CHOOSE YOUR KAIJU', '怪獣を選択')}</div>
+      ${winHead('SELECT KAIJU', '怪獣を選択', 'win', `${ids.filter(isUnlocked).length}/${ids.length}`)}
       <div class="selbody">
         <div class="cgrid">${cards}</div>
-        <div class="cdetail scroll" style="--c:${hex(d.color)}">
-          <div class="dhead">${portraitHTML(selChar, 96, false)}<div class="dnames"><div class="dname">${esc(d.name)}</div>${ja(CHAR_JA[selChar])}<div class="dtitle">${esc(d.title || '')}</div></div></div>
-          <div class="ddesc">${esc(d.desc || '')}</div>
-          <div class="chips">${charStatChips(d)}</div>
-          <div class="abil"><span class="tag w">WEAPON<span class="ja">武器</span></span>${img(weaponIcon(d.weapon, wd))}<div><b>${esc(wd.name || d.weapon || '?')}</b><span>${esc(wd.desc || '')}</span></div></div>
-          <div class="abil"><span class="tag s">SPECIAL<span class="ja">必殺技</span></span>${img(glyphIcon('star', '#ffd400'))}<div><b>${esc(d.special?.name || '')}</b><span>${esc(d.special?.desc || '')}</span></div></div>
-          <div class="abil"><span class="tag p">PASSIVE<span class="ja">特性</span></span>${img(glyphIcon('shield', '#f4f1e8'))}<div><b>${esc(d.passive?.name || '')}</b><span>${esc(d.passive?.desc || '')}</span></div></div>
-          ${b ? `<div class="dbest">BEST ${fmtTime(b.time)} · ${fmtNum(b.score)} PTS · ${fmtNum(b.kills)} KILLS${b.won ? ' · WON' : ''}</div>` : ''}
-        </div>
+        ${win('cdetail scroll', `
+          <div class="dhead"><div class="dnames"><div class="dname" style="color:${hex(d.color)}">${esc(d.name)}</div>${ja(CHAR_JA[selChar])}<div class="dtitle">${esc(d.title || '')}</div></div></div>
+          <p class="ddesc">${esc(d.desc || '')}</p>
+          <div class="cstats">${charStats(d)}</div>
+          <div class="abil"><span class="at w">WEAPON</span>${img(weaponIcon(d.weapon, wd))}<div><b>${esc(wd.name || d.weapon || '?')}</b><span>${esc(wd.desc || '')}</span></div></div>
+          <div class="abil"><span class="at s"><i class="pg t"></i>SPECIAL</span>${img(glyphIcon('star', '#ffd400'))}<div><b>${esc(d.special?.name || '')}</b><span>${esc(d.special?.desc || '')}</span></div></div>
+          <div class="abil"><span class="at p">PASSIVE</span>${img(glyphIcon('shield', '#f4f1e8'))}<div><b>${esc(d.passive?.name || '')}</b><span>${esc(d.passive?.desc || '')}</span></div></div>
+          ${b ? `<div class="dbest">BEST ${fmtTime(b.time)} / ${fmtNum(b.score)} PTS${b.won ? ' / WON' : ''}</div>` : ''}`)}
       </div>
-      <div class="bottombar">${btn('start', `GO LIVE ${img(glyphIcon('play', '#0a0618', true))}`, '生中継開始', 'big primary')}</div>
+      ${win('wlist cmd hrow', mi('start', 'GO LIVE', '生中継開始') + mi('toTitle', 'BACK', '戻る', { back: 1 }))}
+      ${prompts([['d', 'KAIJU'], ['x', 'GO LIVE', 'start'], ['o', 'BACK', 'toTitle']])}
     </div>`;
   }
 
+  // ----- gene lab: list + description box, tap a row to point at it, tap again to buy
   function renderLab() {
     const s = G.save;
-    const cards = (LAB || []).map((u) => {
+    navDesc = [];
+    const rows = (LAB || []).map((u, k) => {
       const lv = s.lab?.[u.id] || 0, max = u.max || 1, maxed = lv >= max;
       let cost = 0; try { cost = maxed ? 0 : u.cost(lv); } catch (e) { cost = 0; }
       const afford = !maxed && (s.biomass || 0) >= cost;
       let eff = ''; try { eff = lv > 0 ? describeMods(u.mods(lv) || {}).join(', ') : ''; } catch (e) { /* */ }
-      return `<button class="lcard${maxed ? ' maxed' : ''}${afford ? ' afford' : ''}" data-act="buy" data-id="${esc(u.id)}">
-        <div class="lic">${img(labIcon(u.id))}</div>
-        <div class="lbody"><div class="lname">${esc(u.name)}</div><div class="ldesc">${esc(u.desc)}</div>
-          <div class="pips">${Array.from({ length: max }, (_, i) => `<i class="${i < lv ? 'f' : ''}"></i>`).join('')}</div>
-          ${eff ? `<div class="leff">${esc(eff)}</div>` : ''}</div>
-        <div class="lcost">${maxed ? 'MAX' : `${img(glyphIcon('helix', '#5ff07a'))}${fmtNum(cost)}`}</div>
-      </button>`;
+      navDesc[k] = `<div class="dt">${img(labIcon(u.id))}<b>${esc(u.name)}</b><span class="lvl">LV ${lv}/${max}</span></div>
+        <p>${esc(u.desc)}</p>${eff ? `<p class="good">NOW: ${esc(eff)}</p>` : ''}
+        <p class="hint">${maxed ? 'FULLY RESEARCHED' : afford ? `<i class="pg x"></i><span class="h0">BUY FOR ${fmtNum(cost)}</span><span class="h1">TAP AGAIN TO BUY</span>` : `NEED ${fmtNum(cost)} BIOMASS`}</p>`;
+      return `<button class="mi lrow${maxed ? ' maxed' : ''}${afford ? ' afford' : ' cant'}" data-nav data-two data-d="${k}" data-act="buy" data-id="${esc(u.id)}">
+        ${img(labIcon(u.id))}<span class="mt"><b>${esc(u.name)}</b>${pips(max, lv)}</span><span class="mr">${maxed ? 'MAX' : bio(cost)}</span></button>`;
     }).join('');
     screen.innerHTML = `<div class="page lab-page">
-      <div class="topbar"><button class="btn back" data-act="toTitle" aria-label="Back">${img(glyphIcon('back', '#f4f1e8'))}</button>${head('GENE LAB', '遺伝子研究所')}<div class="biomass">${img(glyphIcon('helix', '#5ff07a'))}<b>${fmtNum(s.biomass)}</b></div></div>
-      <div class="lgrid scroll">${cards || '<div class="lempty">LAB UNDER CONSTRUCTION</div>'}</div>
-      <div class="bottombar">${btn('toSelect', `CONTINUE ${img(glyphIcon('play', '#0a0618', true))}`, '怪獣を選択', 'big primary')}</div>
+      ${winHead('GENE LAB', '遺伝子研究所', 'win', bio(s.biomass))}
+      <div class="labbody">
+        ${win('wlist llist scroll', rows || '<div class="lempty">LAB UNDER CONSTRUCTION</div>')}
+        <div class="lside">
+          ${win('desc', '<div class="dbox"></div>')}
+          ${win('wlist cmd', mi('toSelect', 'CONTINUE', '怪獣を選択') + mi('toTitle', 'EXIT', '戻る', { back: 1 }))}
+        </div>
+      </div>
+      ${prompts([['d', 'MOVE'], ['x', 'BUY'], ['o', 'BACK', 'toTitle']])}
     </div>`;
   }
 
-  // ----- level up / chest
+  // ----- level up / chest: RPG list + description box
   function choiceInfo(c) {
     const evo = c.type === 'evolve' || c.type === 'evolution';
     let cur = 0, max = 1;
@@ -657,99 +751,95 @@ export function createUI(startRun) {
     const isNew = c.isNew ?? (cur === 0 && c.type !== 'gold' && c.type !== 'heal');
     return { cur: Math.max(0, cur), max, rarity, isNew, evo };
   }
-
-  function cardsHTML(choices) {
-    return choices.map((c, i) => {
-      const { cur, max, rarity, isNew, evo } = choiceInfo(c);
-      const typeLbl = evo ? 'EVOLUTION' : c.type === 'weapon' ? 'WEAPON' : c.type === 'item' ? 'ITEM' : String(c.type || '').toUpperCase();
-      const typeJa = evo ? '進化' : c.type === 'weapon' ? '武器' : c.type === 'item' ? 'アイテム' : '';
-      const pips = !evo && max > 1 && max <= 12 ? `<div class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < cur ? 'f' : k === cur ? 'n' : ''}"></i>`).join('')}</div>` : '';
-      const tags = (c.tags || []).slice(0, 3).map((t) => `<span>${esc(t)}</span>`).join('');
-      const stats = (c.stats || []).slice(0, 3).join(' · ');
-      return `<button class="ucard r-${rarity}" data-act="choose" data-i="${i}" style="--rc:${RARITY_COL[rarity] || RARITY_COL.common};--d:${i * 60}ms">
-        <span class="key">${i + 1}</span>
-        <div class="uic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</div>
-        <div class="ubody">
-          <div class="utop">${isNew ? '<span class="new">NEW<span class="ja">新</span></span>' : `<span class="lvl">LV ${cur + 1}</span>`}<span class="utype">${typeLbl}${evo ? '' : ' · ' + rarity.toUpperCase()}<span class="ja">${typeJa}${evo ? '' : ' ' + (RARITY_JA[rarity] || '')}</span></span></div>
-          <div class="uname">${esc(c.name)}</div>
-          <div class="udesc">${esc(c.desc)}${stats && c.type === 'item' && !String(c.desc || '').includes(stats) ? '' : ''}</div>
-          <div class="ufoot">${pips}<div class="tags">${tags}</div></div>
-        </div>
-      </button>`;
-    }).join('');
-  }
-
-  function offerControlsHTML() {
-    const r = G.run || {}, pr = G.progression || {};
-    const cost = typeof pr.rerollCost === 'function' ? pr.rerollCost() : pr.rerollCost;
-    const chest = G.state === 'chest';
-    const canReroll = !chest && (r.rerolls > 0 || (cost && (r.gold || 0) >= cost));
-    const rr = r.rerolls > 0 ? `<b>${r.rerolls}</b>` : cost ? `<b>${img(glyphIcon('helix', '#5ff07a'))}${cost}</b>` : '<b>0</b>';
-    return `<div class="ocontrols">
-      ${chest ? '' : `<button class="btn small${canReroll ? '' : ' dis'}" data-act="reroll"><span class="en">${img(glyphIcon('reroll', '#2ee6ff'))}REROLL ${rr}</span><span class="ja">引き直し [R]</span></button>`}
-      ${chest ? '' : `<button class="btn small${banishMode ? ' on danger' : ''}${(r.banishes || 0) > 0 ? '' : ' dis'}" data-act="banish"><span class="en">${img(glyphIcon('banish', '#e01b24'))}BANISH <b>${r.banishes || 0}</b></span><span class="ja">除外 [B]</span></button>`}
-      ${typeof pr.skip === 'function' ? '<button class="btn small" data-act="skip"><span class="en">SKIP</span><span class="ja">スキップ [S]</span></button>' : ''}
-    </div>`;
-  }
-
   function renderOffer(chest) {
     const o = G.progression?.offer;
     offerRef = o; offerChoicesRef = o?.choices;
     const choices = o?.choices || [];
+    const r = G.run || {}, pr = G.progression || {};
     const evoReady = choices.some((c) => c.type === 'evolve' || c.type === 'evolution');
     const opening = chest && G.time < chestReadyAt;
-    const hdr = chest
-      ? `<div class="ohead chest"><div class="o-tag">SUPPLY DROP</div><div class="o-main"><b>${evoReady ? 'EVOLUTION READY' : 'SUPPLY CRATE'}</b>${ja(evoReady ? '進化可能' : '補給物資 ・ 一つ選べ')}</div></div>`
-      : `<div class="ohead"><div class="o-tag">LEVEL ${G.run?.level || ''}</div><div class="o-main"><b>LEVEL UP</b>${ja('レベルアップ ・ 一つ選べ')}</div></div>`;
-    const anim = opening ? `<div class="chestanim"><div class="crate">${img(glyphIcon('crate', '#a89a6a'), 'pi cimg')}</div><div class="cl">OPENING<span class="ja">開封中</span></div></div>` : '';
+    navDesc = [];
+    const rows = choices.map((c, i) => {
+      const { cur, max, rarity, isNew, evo } = choiceInfo(c);
+      const typeLbl = evo ? 'EVOLUTION' : c.type === 'weapon' ? 'WEAPON' : c.type === 'item' ? 'ITEM' : String(c.type || '').toUpperCase();
+      const typeJa = evo ? '進化' : c.type === 'weapon' ? '武器' : c.type === 'item' ? 'アイテム' : '';
+      const tags = (c.tags || []).slice(0, 4).map((t) => `<span>${esc(String(t).toUpperCase())}</span>`).join('');
+      navDesc[i] = `<div class="dt"><span class="rt" style="color:${RARITY_COL[rarity] || RARITY_COL.common}">${typeLbl}${evo ? '' : ' / ' + rarity.toUpperCase()}</span><span class="ja">${typeJa} ${evo ? '' : RARITY_JA[rarity] || ''}</span></div>
+        <p class="dn">${esc(c.name)}${isNew ? '' : ` <span class="lvl">LV ${cur} &gt; ${cur + 1}</span>`}</p>
+        <p>${esc(c.desc)}</p>${tags ? `<div class="tags">${tags}</div>` : ''}
+        <p class="hint"><i class="pg x"></i><span class="h0">${banishMode ? 'BANISH FOR THIS RUN' : 'TAKE THIS'}</span><span class="h1">TAP AGAIN TO ${banishMode ? 'BANISH' : 'CONFIRM'}</span></p>`;
+      return `<button class="mi crow r-${rarity}" data-nav data-two data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${RARITY_COL[rarity] || RARITY_COL.common}">
+        <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
+        <span class="mt"><b>${esc(c.name)}</b><span class="sub">${isNew ? '<em class="new">NEW</em>' : `<em class="lv">LV${cur + 1}</em>`}${evo ? '' : pips(max, cur, cur)}</span></span>
+        <span class="key">${i + 1}</span></button>`;
+    }).join('');
+    const cost = typeof pr.rerollCost === 'function' ? pr.rerollCost() : pr.rerollCost;
+    const canReroll = !chest && (r.rerolls > 0 || (cost && (r.gold || 0) >= cost));
+    const canBanish = !chest && (r.banishes || 0) > 0;
+    let k = choices.length;
+    const cmd = [];
+    if (!chest) {
+      navDesc[k] = `<div class="dt"><span class="rt">REROLL</span><span class="ja">引き直し</span></div><p>Draw a new set of choices.</p><p class="hint">${r.rerolls > 0 ? `${r.rerolls} FREE LEFT` : cost ? `COSTS ${cost} BIOMASS` : 'NONE LEFT'} [R]</p>`;
+      cmd.push(`<button class="mi sm${canReroll ? '' : ' dis'}" data-nav data-d="${k++}" data-act="reroll"><span class="mt"><b>REROLL</b></span><span class="mr">${r.rerolls > 0 ? r.rerolls : cost ? bio(cost) : '0'}</span></button>`);
+      navDesc[k] = `<div class="dt"><span class="rt" style="color:#ff6a6a">BANISH</span><span class="ja">除外</span></div><p>Pick a choice to remove it from this run for good.</p><p class="hint">${r.banishes || 0} LEFT [B]</p>`;
+      cmd.push(`<button class="mi sm${canBanish ? '' : ' dis'}${banishMode ? ' on' : ''}" data-nav data-d="${k++}" data-act="banish"><span class="mt"><b>BANISH</b></span><span class="mr">${r.banishes || 0}</span></button>`);
+    }
+    if (typeof pr.skip === 'function') {
+      navDesc[k] = `<div class="dt"><span class="rt">SKIP</span><span class="ja">スキップ</span></div><p>Take nothing and get back on air.</p>`;
+      cmd.push(`<button class="mi sm" data-nav data-d="${k++}" data-act="skip"><span class="mt"><b>SKIP</b></span></button>`);
+    }
+    const head = chest
+      ? winHead(evoReady ? 'EVOLUTION READY' : 'SUPPLY CRATE', evoReady ? '進化可能' : '補給物資', 'gold', 'CHOOSE 1')
+      : winHead(banishMode ? 'BANISH WHICH?' : '<span class="blinky">LEVEL UP!</span>', banishMode ? '除外' : 'レベルアップ', banishMode ? 'red' : 'gold', `LV ${r.level || ''}`);
+    const anim = opening ? `<div class="chestanim"><div class="crate">${img(glyphIcon('crate', '#a89a6a'), 'pi cimg')}</div>${win('', '<b>OPENING...</b><span class="ja">開封中</span>', 'gold')}</div>` : '';
     screen.innerHTML = `<div class="page offer-page${chest ? ' is-chest' : ''}${opening ? ' opening' : ''}${banishMode ? ' banishing' : ''}">
       ${anim}
       <div class="ocontent">
-        ${hdr}
-        ${banishMode ? '<div class="bhint">TAP A CARD TO BANISH IT FOR THIS RUN<span class="ja">除外するカードを選択</span></div>' : ''}
-        <div class="ucards n${choices.length}">${cardsHTML(choices)}</div>
-        ${offerControlsHTML()}
+        ${head}
+        ${win('wlist olist', rows + (cmd.length ? `<div class="sep"></div><div class="hrow">${cmd.join('')}</div>` : ''), banishMode ? 'red' : 'win')}
+        ${win('desc', '<div class="dbox"></div>')}
+        ${prompts([['d', 'MOVE'], ['x', 'CONFIRM'], ...(chest ? [] : [['t', 'REROLL', 'reroll'], ['s', 'BANISH', 'banish']])])}
       </div>
     </div>`;
   }
 
+  // ----- pause
   function statValue(k, v) {
     const d = STAT_DEFS[k];
     if (d.kind === 'mult' || d.pct) return `${Math.round(v * 100)}%`;
     return `${Math.round(v * 10) / 10}`;
   }
-
   function buildSummaryHTML() {
-    const ws = (G.arsenal?.list || []).map((w) => `<div class="bw">${img(weaponIcon(w.id, w.def))}<div><b>${esc(w.def.name)}</b><div class="pips">${Array.from({ length: w.def.maxLevel || 8 }, (_, i) => `<i class="${i < w.level ? 'f' : ''}"></i>`).join('')}</div></div></div>`).join('');
+    const ws = (G.arsenal?.list || []).map((w) => `<div class="bw">${img(weaponIcon(w.id, w.def))}<b>${esc(w.def.name)}</b>${pips(w.def.maxLevel || 8, w.level)}</div>`).join('');
     const items = G.progression?.items || {};
-    const is = Object.keys(items).filter((id) => ITEM_DEFS[id] && items[id]).map((id) => `<div class="bi r-${ITEM_DEFS[id].rarity || 'common'}">${img(itemIcon(id, ITEM_DEFS[id]))}${items[id] > 1 ? `<b>${items[id]}</b>` : ''}<small>${esc(ITEM_DEFS[id].name)}</small></div>`).join('');
+    const is = Object.keys(items).filter((id) => ITEM_DEFS[id] && items[id]).map((id) => `<div class="bi r-${ITEM_DEFS[id].rarity || 'common'}">${img(itemIcon(id, ITEM_DEFS[id]))}<span>${esc(ITEM_DEFS[id].name)}</span>${items[id] > 1 ? `<b>x${items[id]}</b>` : ''}</div>`).join('');
     const st = G.player?.stats;
     const KEY = ['maxHp', 'might', 'area', 'cooldown', 'amount', 'moveSpeed', 'armor', 'regen', 'crit', 'critMult', 'pickup', 'luck', 'duration', 'speed', 'dodge', 'lifesteal', 'growth', 'greed', 'revival', 'structure'];
     const stats = st ? KEY.filter((k) => STAT_DEFS[k]).map((k) => {
       const d = STAT_DEFS[k], v = st[k], base = d.base;
       const diff = v - base, good = d.lowerIsBetter ? diff < -1e-6 : diff > 1e-6, bad = d.lowerIsBetter ? diff > 1e-6 : diff < -1e-6;
-      return `<div class="st${good ? ' up' : bad ? ' down' : ''}"><span>${esc(d.label)}</span><b>${statValue(k, v)}</b></div>`;
+      return `<div class="st${good ? ' up' : bad ? ' down' : ''}"><span>${esc(d.label)}</span><i></i><b>${statValue(k, v)}</b></div>`;
     }).join('') : '';
-    return `<div class="bsec"><h3>WEAPONS<span class="ja">武器</span></h3><div class="bws">${ws || '<i class="none">NONE</i>'}</div></div>
+    return `<div class="bsec"><h3>WEAPONS<span class="ja">武器</span></h3>${ws || '<i class="none">NONE</i>'}</div>
       <div class="bsec"><h3>ITEMS<span class="ja">アイテム</span></h3><div class="bis">${is || '<i class="none">NO ITEMS YET</i>'}</div></div>
-      <div class="bsec"><h3>STATS<span class="ja">能力値</span></h3><div class="stats">${stats}</div></div>`;
+      <div class="bsec"><h3>STATUS<span class="ja">能力値</span></h3><div class="stats">${stats}</div></div>`;
   }
-
   function renderPause() {
-    quitArm = false;
+    const menu = quitArm
+      ? mi('noquit', 'NO', 'いいえ', { back: 1 }) + mi('quit', 'YES, QUIT', 'はい', { cls: 'danger' })
+      : mi('resume', 'RESUME', '再開', { back: 1 }) + mi('toggleSettings', showSettings ? 'STATUS' : 'OPTIONS', showSettings ? '能力値' : 'オプション') + mi('quit', 'QUIT RUN', '中止');
     screen.innerHTML = `<div class="page pause-page">
-      <div class="pcard">
-        <div class="ohead"><div class="o-tag">CM</div><div class="o-main"><b>PAUSED</b>${ja('一時停止 ・ しばらくお待ちください')}</div></div>
-        <div class="psub">${fmtTime(G.run?.time)} · ${esc(G.director?.threat || '')} · LV ${G.run?.level || 1}</div>
-        <div class="pbody scroll">${buildSummaryHTML()}${showSettings ? settingsHTML() : ''}</div>
-        <div class="pbtns">
-          <button class="btn big primary" data-btn="pause"><span class="en">RESUME ${img(glyphIcon('play', '#0a0618', true))}</span><span class="ja">再開</span></button>
-          <div class="btnrow">${btn('toggleSettings', 'SETTINGS', '設定', showSettings ? 'on' : '')}${btn('quit', 'QUIT RUN', '中止', 'danger')}</div>
-        </div>
+      <div class="pcol">
+        ${winHead(quitArm ? 'QUIT THIS RUN?' : 'PAUSE', quitArm ? '本当に中止しますか' : '一時停止', quitArm ? 'red' : 'win')}
+        ${win('wlist pmenu', menu, quitArm ? 'red' : 'win')}
+        ${win('pinfo', `<span>TIME <b>${fmtTime(G.run?.time)}</b></span><span>LV <b>${G.run?.level || 1}</b></span><span>${esc(G.director?.threat || '')}</span>`, 'grey')}
       </div>
+      ${win('pbody scroll', showSettings ? `<div class="wlist">${optionRows()}</div>` : buildSummaryHTML())}
+      ${prompts([['d', 'MOVE'], ['x', 'SELECT'], ['st', 'RESUME', 'resume']])}
     </div>`;
   }
 
+  // ----- game over / win
   function renderEnd(won) {
     loadPortraits();
     const r = G.run || {}, s = G.save;
@@ -762,67 +852,89 @@ export function createUI(startRun) {
     const top = rows[0]?.[1] || 1;
     const dmgHTML = rows.map(([id, v]) => {
       const d = WEAPON_DEFS[id] || { name: id };
-      return `<div class="drow" style="--c:${hex(d.color, '#ffae42')}">${img(weaponIcon(id, d))}<span class="dn">${esc(d.name)}</span><div class="dbar"><div style="transform:scaleX(${(v / top).toFixed(3)})"></div></div><b>${fmtNum(v)}</b></div>`;
+      return `<div class="drow" style="--c:${hex(d.color, '#ffae42')}">${img(weaponIcon(id, d))}<span class="dn">${esc(d.name)}</span><div class="dbar"><div style="width:${Math.max(4, Math.round(v / top * 100))}%"></div></div><b>${fmtNum(v)}</b></div>`;
     }).join('');
     const unl = (r.unlockedNow || []).map((id) => [id, CHARACTERS[id]]).filter((x) => x[1])
-      .map(([id, d]) => `<div class="unlock" style="--c:${hex(d.color)}">${portraitHTML(id, 96, false)}<div><small>NEW KAIJU UNLOCKED<span class="ja">新怪獣 出現</span></small><b>${esc(d.name)}</b><span>${esc(d.title || '')}</span></div></div>`).join('');
+      .map(([id, d]) => `<div class="unlock" style="--c:${hex(d.color)}">${portraitHTML(id, 96, false)}<div><small>NEW KAIJU UNLOCKED</small><b>${esc(d.name)}</b><span>${esc(d.title || '')}</span></div></div>`).join('');
     const cname = esc(CHARACTERS[r.characterId]?.name || '');
+    const by = r.killedBy ? ` / DOWNED BY ${esc(String(r.killedBy).toUpperCase())}` : '';
     const card = won
-      ? `<div class="ecard win"><div class="ec-tag">SPECIAL REPORT<span class="ja">特別報道番組</span></div><div class="ec-main"><b>CITY CONQUERED</b>${ja('都市陥落 ・ 最終兵器 撃破')}</div><div class="ec-sub">${cname} · THE FINAL WEAPON HAS FALLEN</div></div>`
-      : `<div class="ecard lost"><div class="ec-noise"></div><div class="ec-plate"><b>TECHNICAL DIFFICULTIES</b>${ja('放送中断')}<small>PLEASE STAND BY<span class="ja">しばらくお待ちください</span></small></div><div class="ec-sub">${cname} · SIGNAL LOST AT ${fmtTime(r.time)}</div></div>`;
+      ? `<div class="ecard win"><div class="ec-tag">SPECIAL REPORT<span class="ja">特別報道番組</span></div><div class="ec-main"><b>CITY CONQUERED</b>${ja('都市陥落 ・ 最終兵器 撃破')}</div><div class="ec-sub">${cname} / THE FINAL WEAPON HAS FALLEN</div></div>`
+      : `<div class="ecard lost"><div class="ec-noise"></div><div class="ec-plate"><b>TECHNICAL DIFFICULTIES</b>${ja('放送中断')}<small>PLEASE STAND BY</small></div><div class="ec-sub">SIGNAL LOST AT ${fmtTime(r.time)}${by}</div></div>`;
+    const line = (k, v, cls = '') => `<div class="rr ${cls}"><span>${k}</span><i></i><b>${v}</b></div>`;
     screen.innerHTML = `<div class="page end-page ${won ? 'won' : 'lost'}">
       ${card}
-      <div class="ebody scroll">
-        <div class="eh">FINAL REPORT<span class="ja">最終報告</span></div>
-        <div class="score"><span>SCORE<span class="ja">得点</span></span><b>${Math.round(r.score || 0).toLocaleString('en-US')}</b>${newBest ? '<em>NEW RECORD<span class="ja">新記録</span></em>' : ''}</div>
-        <div class="egrid">
-          <div><span>TIME</span><b>${fmtTime(r.time)}</b></div>
-          <div><span>KILLS</span><b>${fmtNum(r.kills)}</b></div>
-          <div><span>BUILDINGS</span><b>${fmtNum(r.buildings)}</b></div>
-          <div><span>BOSSES</span><b>${r.bossesKilled || 0}</b></div>
-          <div><span>LEVEL</span><b>${r.level || 1}</b></div>
-          <div class="bio"><span>BIOMASS</span><b>+${fmtNum(r.biomassBanked)}</b></div>
-        </div>
+      ${win('ebody scroll', `
+        <div class="rh">FINAL REPORT<span class="ja">最終報告</span></div>
+        <div class="score"><span>SCORE</span><b>${Math.round(r.score || 0).toLocaleString('en-US')}</b>${newBest ? '<em>NEW RECORD</em>' : ''}</div>
+        ${r.killedBy && !won ? line('DOWNED BY', esc(String(r.killedBy).toUpperCase()), 'bad') : ''}
+        ${line('TIME', fmtTime(r.time))}${line('LEVEL', r.level || 1)}${line('KILLS', fmtNum(r.kills))}
+        ${line('BUILDINGS', fmtNum(r.buildings))}${line('BOSSES', r.bossesKilled || 0)}${line('BIOMASS', '+' + fmtNum(r.biomassBanked), 'good')}
         ${unl}
-        ${dmgHTML ? `<div class="bsec"><h3>DAMAGE BY WEAPON<span class="ja">武器別ダメージ</span></h3>${dmgHTML}</div>` : ''}
-      </div>
-      <div class="ebtns">
-        ${btn('retry', 'RE-BROADCAST', '再放送 ・ もう一度', 'big primary')}
-        <div class="btnrow">${btn('toSelect', 'CHANGE KAIJU', '怪獣変更')}${btn('toLab', 'GENE LAB', '研究所')}</div>
+        ${dmgHTML ? `<div class="bsec"><h3>DAMAGE BY WEAPON<span class="ja">武器別ダメージ</span></h3>${dmgHTML}</div>` : ''}`)}
+      <div class="eside">
+        ${win('memcard', '<i class="mc"></i><div><b>MEMORY CARD SLOT 1</b><span class="mcs">SAVING... DO NOT REMOVE</span></div>', 'grey')}
+        ${win('wlist emenu', mi('retry', 'RE-BROADCAST', 'もう一度') + mi('toSelect', 'CHANGE KAIJU', '怪獣変更') + mi('toLab', 'GENE LAB', '研究所') + mi('toTitle', 'TITLE', 'タイトル', { back: 1 }))}
+        ${prompts([['d', 'MOVE'], ['x', 'SELECT']])}
       </div>
     </div>`;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { const m = screen.querySelector('.mcs'); if (m) { m.textContent = 'SAVED. 1 BLOCK USED'; m.classList.add('ok'); } }, 1300);
   }
+
+  // ---------------------------------------------------------------- cursor
+  const navList = () => screen.querySelectorAll('[data-nav]');
+  function applyNav(scroll) {
+    const l = navList();
+    if (!l.length) return;
+    navI = Math.max(0, Math.min(l.length - 1, navI));
+    for (let i = 0; i < l.length; i++) l[i].classList.toggle('cur', i === navI);
+    l.forEach((n, i) => n.classList.toggle('armed', i === armed && n.hasAttribute('data-two')));
+    if (scroll) l[navI].scrollIntoView?.({ block: 'nearest' });
+    const box = screen.querySelector('.dbox');
+    if (box) { const d = l[navI].dataset.d; box.innerHTML = d != null && navDesc[d] ? navDesc[d] : ''; box.classList.toggle('armed', armed === navI); }
+  }
+  function moveNav(d) {
+    const l = navList(); if (!l.length) return;
+    let i = navI;
+    for (let k = 0; k < l.length; k++) { i = (i + d + l.length) % l.length; if (!l[i].classList.contains('dis') || k === l.length - 1) break; }
+    navI = i; armed = -1; sfx('click'); applyNav(true);
+  }
+  function navIndexOf(n) { return [...navList()].indexOf(n); }
 
   function render() {
     const st = G.state;
     const prev = shown;
     shown = st;
     if (st !== 'play' && st !== 'paused') G.input?.clearPresses?.();
-    if (st !== prev) { banishMode = false; showSettings = false; }
+    if (st !== prev) { banishMode = false; showSettings = false; quitArm = false; navI = 0; armed = -1; }
     setClass(hud, 'show', st === 'play' || st === 'paused' || st === 'levelup' || st === 'chest');
     setClass(hud, 'dim', st !== 'play');
     root.dataset.state = st;
     screen.className = 'screen s-' + st;
     clearTimeout(chestTimer);
+    clearTimeout(saveTimer);
     if (st === 'title') renderTitle();
     else if (st === 'select') renderSelect();
     else if (st === 'lab') renderLab();
-    else if (st === 'levelup') renderOffer(false);
-    else if (st === 'chest') { chestReadyAt = G.time + 1.5; renderOffer(true); chestTimer = setTimeout(() => { if (G.state === 'chest') renderOffer(true); }, 1550); }
+    else if (st === 'levelup') { offerOpenT = G.time; renderOffer(false); }
+    else if (st === 'chest') { offerOpenT = G.time; chestReadyAt = G.time + 1.5; renderOffer(true); chestTimer = setTimeout(() => { if (G.state === 'chest') { renderOffer(true); applyNav(); } }, 1550); }
     else if (st === 'paused') renderPause();
     else if (st === 'over' || st === 'win') { renderEnd(st === 'win'); if (st === 'over') wobble(1.5); }
     else screen.innerHTML = '';
+    applyNav();
     // menu music
     if (MENU_STATES[st] && G.audio && G.audio.track !== 'title') G.audio.music('title');
   }
 
   function rerender() { const keep = showSettings, bm = banishMode; shown = null; render(); showSettings = keep; banishMode = bm; refreshScreen(); }
   function refreshScreen() {
-    // re-render the current screen without resetting local modes
+    // re-render the current screen without resetting local modes or the cursor
     const st = G.state;
     if (st === 'title') renderTitle(); else if (st === 'select') renderSelect(); else if (st === 'lab') renderLab();
     else if (st === 'levelup') renderOffer(false); else if (st === 'chest') renderOffer(true); else if (st === 'paused') renderPause();
     else if (st === 'over' || st === 'win') renderEnd(st === 'win');
+    applyNav();
   }
 
   // ---------------------------------------------------------------- actions
@@ -832,7 +944,7 @@ export function createUI(startRun) {
     if (G.state === 'chest' && G.time < chestReadyAt) return;
     if (banishMode) {
       if ((G.run?.banishes || 0) <= 0) { sfx('error'); return; }
-      G.progression.banish?.(i); banishMode = false; sfx('whoosh');
+      G.progression.banish?.(i); banishMode = false; armed = -1; sfx('whoosh');
       refreshScreen(); return;
     }
     sfx('select');
@@ -844,15 +956,17 @@ export function createUI(startRun) {
     const ok = G.progression?.reroll?.();
     if (ok !== false && (G.progression?.offer?.choices !== before || G.progression?.offer !== offerRef)) sfx('whoosh');
     else sfx('error');
-    refreshScreen();
+    armed = -1; refreshScreen();
   }
   function toggleBanish() {
     if (G.state !== 'levelup') return;
-    if ((G.run?.banishes || 0) > 0) { banishMode = !banishMode; refreshScreen(); } else sfx('error');
+    if ((G.run?.banishes || 0) > 0) { banishMode = !banishMode; armed = -1; if (banishMode) navI = 0; refreshScreen(); } else sfx('error');
   }
   function quitRun() {
     for (const k of ['enemies', 'shots', 'pickups', 'arsenal']) G[k]?.clear?.();
     G.progression?.reset?.();
+    G.dying = 0;
+    titlePhase = 'menu';
     G.state = 'title';
   }
   function cycleChar(d) {
@@ -860,83 +974,150 @@ export function createUI(startRun) {
     if (!ids.length) return;
     const i = ids.indexOf(selChar);
     selChar = ids[(i + d + ids.length) % ids.length];
-    G.save.lastChar = selChar; sfx('click'); renderSelect();
+    G.save.lastChar = selChar; sfx('click'); renderSelect(); applyNav();
   }
+  function goSelect() { G.state = 'select'; }
 
-  root.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-act]');
-    if (!b) return;
+  // run an action element (from a tap, a key or the pad)
+  function doAct(b, e) {
     const a = b.dataset.act;
-    if (a !== 'choose' && a !== 'buy' && a !== 'set') sfx('click');
+    if (a !== 'choose' && a !== 'buy' && a !== 'set' && a !== 'pickChar') sfx('click');
     switch (a) {
-      case 'toTitle': G.state = 'title'; break;
-      case 'toSelect': G.state = 'select'; break;
+      case 'pressStart': titlePhase = 'menu'; navI = 0; sfx('select'); refreshScreen(); break;
+      case 'toTitle': titlePhase = 'menu'; G.state = 'title'; break;
+      case 'toSelect': goSelect(); break;
       case 'toLab': G.state = 'lab'; break;
-      case 'toggleSettings': showSettings = !showSettings; refreshScreen(); break;
+      case 'toggleSettings': showSettings = !showSettings; navI = G.state === 'title' ? (showSettings ? 0 : 2) : 1; refreshScreen(); break;
       case 'set': {
         let v = b.dataset.v; v = v === 'true' ? true : v === 'false' ? false : +v;
-        settings()[b.dataset.k] = v; writeSave(G.save); sfx('click'); refreshScreen(); break;
+        const k = b.dataset.k, s = settings();
+        // tapping the lowest lit block of a bar again turns it off
+        if (b.closest('.obar') && Math.abs((s[k] ?? 0) - v) < 0.01 && v <= 0.1) v = 0;
+        s[k] = v; writeSave(G.save); G.audio?.setVolumes?.(); sfx(k === 'sfx' ? 'xp' : 'click'); refreshScreen(); break;
       }
       case 'pickChar': {
         const id = b.dataset.id;
         if (!isUnlocked(id)) { sfx('error'); restartAnim(b, 'shake'); break; }
-        if (selChar === id && G.state === 'select' && e.detail >= 2) { G.save.lastChar = id; writeSave(G.save); startRun(id); break; }
-        selChar = id; G.save.lastChar = id; renderSelect(); break;
+        sfx('click');
+        if (selChar === id && G.state === 'select' && (e?.detail >= 2 || b.classList.contains('sel'))) { G.save.lastChar = id; writeSave(G.save); startRun(id); break; }
+        selChar = id; G.save.lastChar = id; renderSelect(); applyNav(); break;
       }
       case 'start': if (isUnlocked(selChar)) { G.save.lastChar = selChar; writeSave(G.save); startRun(selChar); } break;
       case 'retry': startRun(G.run?.characterId && isUnlocked(G.run.characterId) ? G.run.characterId : selChar); break;
       case 'buy': {
-        if (buyLab(G.save, b.dataset.id)) { writeSave(G.save); sfx('buy'); renderLab(); const n = screen.querySelector(`[data-id="${CSS.escape(b.dataset.id)}"]`); n?.classList.add('bought'); }
+        if (buyLab(G.save, b.dataset.id)) { writeSave(G.save); sfx('buy'); renderLab(); applyNav(); navList()[navI]?.classList.add('bought'); }
         else { sfx('error'); restartAnim(b, 'shake'); }
         break;
       }
       case 'choose': choose(+b.dataset.i); break;
       case 'reroll': reroll(); break;
       case 'banish': toggleBanish(); break;
-      case 'skip': G.progression?.skip?.(); break;
+      case 'skip': if (!(G.state === 'chest' && G.time < chestReadyAt)) G.progression?.skip?.(); break;
+      case 'resume': if (G.state === 'paused') G.state = 'play'; break;
+      case 'noquit': quitArm = false; navI = 2; refreshScreen(); break;
       case 'quit':
-        if (!quitArm) { quitArm = true; b.querySelector('.en').textContent = 'TAP AGAIN'; b.querySelector('.ja') && (b.querySelector('.ja').textContent = 'もう一度押して終了'); b.classList.add('armed'); }
+        if (!quitArm) { quitArm = true; navI = 0; refreshScreen(); }
         else quitRun();
         break;
     }
+  }
+
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    const row = e.target.closest('[data-nav]');
+    if (row && screen.contains(row)) {
+      const i = navIndexOf(row);
+      // two-step rows: the first tap only points the hand at it
+      if (row.hasAttribute('data-two') && armed !== i && !(G.state === 'chest' && G.time < chestReadyAt)) {
+        navI = i; armed = i; sfx('click'); applyNav(); return;
+      }
+      if (i >= 0) { navI = i; applyNav(); }
+    }
+    if (!b) return;
+    if (b.classList.contains('dis') && b.dataset.act !== 'banish') { sfx('error'); return; }
+    doAct(b, e);
   });
-  root.addEventListener('input', (e) => {
-    const t = e.target;
-    if (t.matches?.('input[type=range][data-k]')) { settings()[t.dataset.k] = +t.value; G.audio?.setVolumes?.(); }
-  });
-  root.addEventListener('change', (e) => {
-    const t = e.target;
-    if (t.matches?.('input[type=range][data-k]')) { writeSave(G.save); if (t.dataset.k === 'sfx') sfx('xp'); }
-  });
-  // menu-only keys the input module doesn't map (arrows on select, B / S on offers)
-  addEventListener('keydown', (e) => {
-    if (e.repeat) return;
-    const st = G.state;
-    if (st === 'select') {
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') cycleChar(1);
-      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') cycleChar(-1);
-      else if (e.code === 'ArrowDown' || e.code === 'KeyS') cycleChar(3);
-      else if (e.code === 'ArrowUp' || e.code === 'KeyW') cycleChar(-3);
-    } else if (st === 'levelup' || st === 'chest') {
-      if (e.code === 'KeyB') toggleBanish();
-      else if (e.code === 'KeyS' && typeof G.progression?.skip === 'function' && !(st === 'chest' && G.time < chestReadyAt)) { sfx('click'); G.progression.skip(); }
-    } else if (st === 'title' && e.code === 'KeyL') { sfx('click'); G.state = 'lab'; }
+  // mouse: hovering points the hand (and arms two-step rows so one click is enough)
+  root.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    const row = e.target.closest?.('[data-nav]');
+    if (!row || !screen.contains(row)) return;
+    const i = navIndexOf(row);
+    if (i >= 0 && (i !== navI || armed !== i)) { navI = i; armed = i; applyNav(); }
   });
 
-  // keyboard shortcuts for menus (gameplay keys are read by the player)
+  // menu navigation (keys and pad); gameplay keys are read by the player
+  function menuDir(dx, dy) {
+    const st = G.state;
+    if (st === 'select') { if (dx) cycleChar(dx); else if (dy) cycleChar(dy * 3); return; }
+    if (st === 'title' && titlePhase === 'press') return;
+    const cur = navList()[navI];
+    if (dx && cur?.dataset.opt) { adjustOption(cur, dx); return; }
+    if (dy) moveNav(dy);
+    else if (dx && cur?.closest('.hrow')) moveNav(dx);
+  }
+  function confirmCurrent() {
+    const st = G.state;
+    if (st === 'title' && titlePhase === 'press') { doAct({ dataset: { act: 'pressStart' }, classList: { contains: () => false } }); return; }
+    if (st === 'select') { if (isUnlocked(selChar)) { G.save.lastChar = selChar; writeSave(G.save); startRun(selChar); } return; }
+    if ((st === 'levelup' || st === 'chest') && G.time - offerOpenT < 0.35) return;
+    const cur = navList()[navI];
+    if (!cur) return;
+    if (cur.dataset.opt) { adjustOption(cur, 1); return; }
+    if (cur.classList.contains('dis') && cur.dataset.act !== 'banish') { sfx('error'); return; }
+    if (cur.dataset.act) doAct(cur);
+  }
+  function back() {
+    const st = G.state;
+    if (st === 'title') { if (showSettings) { showSettings = false; navI = 2; sfx('click'); refreshScreen(); } return; }
+    if (st === 'select' || st === 'lab') { sfx('click'); titlePhase = 'menu'; G.state = 'title'; return; }
+    if (st === 'levelup' && banishMode) { banishMode = false; refreshScreen(); return; }
+    if (st === 'over' || st === 'win') { sfx('click'); goSelect(); }
+  }
+  addEventListener('keydown', (e) => {
+    if (e.repeat && !/Arrow/.test(e.code)) return;
+    const st = G.state;
+    if (st === 'play') return;
+    const c = e.code;
+    if (c === 'ArrowUp' || c === 'KeyW') menuDir(0, -1);
+    else if (c === 'ArrowDown' || c === 'KeyS') menuDir(0, 1);
+    else if (c === 'ArrowLeft' || c === 'KeyA') menuDir(-1, 0);
+    else if (c === 'ArrowRight' || c === 'KeyD') menuDir(1, 0);
+    else if (c === 'Backspace') back();
+    else if ((st === 'levelup' || st === 'chest') && c === 'KeyB') toggleBanish();
+    else if (st === 'title' && c === 'KeyL' && titlePhase === 'menu') { sfx('click'); G.state = 'lab'; }
+  });
+
+  // gamepad d-pad / stick for menus, with key-repeat
+  const pad = { dir: 0, t: 0 };
+  function pollPad(dt) {
+    if (G.state === 'play') return;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let dx = 0, dy = 0;
+    for (const p of pads) {
+      if (!p) continue;
+      if (p.buttons[12]?.pressed || (p.axes[1] || 0) < -0.6) dy = -1;
+      if (p.buttons[13]?.pressed || (p.axes[1] || 0) > 0.6) dy = 1;
+      if (p.buttons[14]?.pressed || (p.axes[0] || 0) < -0.6) dx = -1;
+      if (p.buttons[15]?.pressed || (p.axes[0] || 0) > 0.6) dx = 1;
+    }
+    const dir = dy * 3 + dx;
+    if (dir !== pad.dir) { pad.dir = dir; pad.t = 0.4; if (dir) menuDir(dx, dy); }
+    else if (dir) { pad.t -= dt; if (pad.t <= 0) { pad.t = 0.12; menuDir(dx, dy); } }
+  }
+
   function keys() {
     const inp = G.input; if (!inp) return;
     const st = G.state;
-    if (st === 'play') { for (let i = 1; i <= 4; i++) inp.pressed('choice' + i); inp.pressed('reroll'); return; }
+    if (st === 'play') { for (let i = 1; i <= 4; i++) inp.pressed('choice' + i); inp.pressed('reroll'); inp.pressed('confirm'); return; }
+    if (st === 'paused') { inp.pressed('special'); if (inp.pressed('confirm')) confirmCurrent(); if (inp.pressed('dash')) { G.state = 'play'; } return; }
     if (st === 'levelup' || st === 'chest') {
-      for (let i = 1; i <= 4; i++) if (inp.pressed('choice' + i)) { choose(i - 1); return; }
+      for (let i = 1; i <= 4; i++) if (inp.pressed('choice' + i)) { if (G.time - offerOpenT >= 0.2) choose(i - 1); return; }
       if (inp.pressed('reroll')) reroll();
-      return;
     }
-    if (st === 'title') { if (inp.pressed('confirm')) { sfx('click'); G.state = 'select'; } inp.pressed('pause'); }
-    else if (st === 'select') { if (inp.pressed('confirm') && isUnlocked(selChar)) { G.save.lastChar = selChar; writeSave(G.save); startRun(selChar); } if (inp.pressed('pause')) G.state = 'title'; }
-    else if (st === 'lab') { if (inp.pressed('pause') || inp.pressed('confirm')) G.state = 'title'; }
-    else if (st === 'over' || st === 'win') { if (inp.pressed('confirm')) startRun(G.run?.characterId || selChar); if (inp.pressed('pause')) G.state = 'select'; }
+    if (inp.pressed('confirm')) confirmCurrent();
+    if (inp.pressed('pause') || inp.pressed('dash')) back();
+    inp.pressed('special');
   }
 
   // web fonts arrive after the first paint: re-measure the ticker once they are in
@@ -952,8 +1133,13 @@ export function createUI(startRun) {
     update(dt) {
       if (G.state !== shown) render();
       // offer changed under us (reroll / chained level ups)
-      if ((G.state === 'levelup' || G.state === 'chest') && (G.progression?.offer !== offerRef || G.progression?.offer?.choices !== offerChoicesRef)) renderOffer(G.state === 'chest');
+      if ((G.state === 'levelup' || G.state === 'chest') && (G.progression?.offer !== offerRef || G.progression?.offer?.choices !== offerChoicesRef)) {
+        if (G.progression?.offer !== offerRef) { navI = 0; armed = -1; offerOpenT = G.time; }
+        renderOffer(G.state === 'chest'); applyNav();
+      }
+      if ((G.dying || 0) > 0 && !dyingSeen) { dyingSeen = true; wobble(1.3); }
       keys();
+      pollPad(dt);
       if (hud.classList.contains('show')) updateHUD(dt);
       updateStick();
       updateCaptions(dt);

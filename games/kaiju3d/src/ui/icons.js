@@ -240,3 +240,119 @@ export function scanlineURL() {
   const cx = cv.getContext('2d'); cx.fillStyle = 'rgba(0,0,0,0.55)'; cx.fillRect(0, 2, 1, 1);
   const url = cv.toDataURL(); cache.set(key, url); return url;
 }
+
+// ---- PS1-era menu furniture: 9-slice window frames, dithered window fills, the pointing
+// hand cursor, controller face-button glyphs and chunky HUD plates. All tiny canvases that
+// the CSS scales by whole numbers with image-rendering: pixelated.
+function pixURL(key, rows, pal) {
+  if (cache.has(key)) return cache.get(key);
+  const h = rows.length, w = Math.max(...rows.map((r) => r.length));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d');
+  for (let y = 0; y < h; y++) for (let x = 0; x < rows[y].length; x++) {
+    const ch = rows[y][x]; if (ch === '.' || !pal[ch]) continue;
+    cx.fillStyle = pal[ch]; cx.fillRect(x, y, 1, 1);
+  }
+  const url = cv.toDataURL(); cache.set(key, url); return url;
+}
+
+// window frame, 8x8, slice 3: notched corners, outer ink line, light/dark bevel, inner line
+const FRAME_ROWS = ['..kkkk..', '.kLLLLk.', 'kLiiiiDk', 'kLi..iDk', 'kLi..iDk', 'kLiiiiDk', '.kDDDDk.', '..kkkk..'];
+const FRAMES = {
+  win: { k: '#000000', L: '#e4e4f0', D: '#8a8aa8', i: '#24244c' },
+  gold: { k: '#000000', L: '#fff07a', D: '#b08a00', i: '#3a2a00' },
+  red: { k: '#000000', L: '#ff8a8a', D: '#a01018', i: '#3a0008' },
+  grey: { k: '#000000', L: '#9a98ae', D: '#4a4862', i: '#16142a' },
+  cyan: { k: '#000000', L: '#bff8ff', D: '#1a8fa8', i: '#062a3a' },
+};
+export function frameURL(kind = 'win') { return pixURL('frame|' + kind, FRAME_ROWS, FRAMES[kind] || FRAMES.win); }
+
+// vertical blue-to-black window fill, ordered-dithered between 6 bands (4 px wide tile)
+export function windowFillURL(top = [40, 56, 170], bottom = [6, 6, 30], h = 64, alpha = 0.9) {
+  const key = 'wfill|' + top + bottom + h + alpha;
+  if (cache.has(key)) return cache.get(key);
+  const cv = document.createElement('canvas'); cv.width = 4; cv.height = h;
+  const cx = cv.getContext('2d');
+  const bands = 6;
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1) * bands;
+    const b0 = Math.min(bands, Math.floor(t)), f = t - b0;
+    for (let x = 0; x < 4; x++) {
+      const b = f > (BAYER[(x & 3) + (y & 3) * 4] + 0.5) / 16 ? b0 + 1 : b0;
+      const c = mix(top, bottom, Math.min(1, b / bands));
+      cx.fillStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${alpha})`; cx.fillRect(x, y, 1, 1);
+    }
+  }
+  const url = cv.toDataURL(); cache.set(key, url); return url;
+}
+
+// the pointing hand (cursor), faces right
+export function handURL() {
+  return pixURL('hand', [
+    '....kkkk........',
+    '...kwwwwkkkkkkk.',
+    '..kwwwwwwwwwwwwk',
+    '..kwwwwwkkkkkkk.',
+    'kkwwwwwwwwk.....',
+    'kgkwwwwkkkk.....',
+    'kgkwwwwwwwk.....',
+    'kgkwwwwkkk......',
+    'kkgwwwwwwk......',
+    '..kggwwgk.......',
+    '...kkkkk........',
+  ], { k: '#000000', w: '#f4f1e8', g: '#9a98ae' });
+}
+
+// controller face-button glyphs (generic shapes), 9x9 incl. 1 px shadow
+const PAD = {
+  cross: ['aa....aa', 'aaa..aaa', '.aaaaaa.', '..aaaa..', '..aaaa..', '.aaaaaa.', 'aaa..aaa', 'aa....aa'],
+  circle: ['..aaaa..', '.aaaaaa.', 'aaa..aaa', 'aa....aa', 'aa....aa', 'aaa..aaa', '.aaaaaa.', '..aaaa..'],
+  triangle: ['...aa...', '...aa...', '..aaaa..', '..a..a..', '.aa..aa.', '.a....a.', 'aaaaaaaa', 'aaaaaaaa'],
+  square: ['aaaaaaaa', 'aaaaaaaa', 'aa....aa', 'aa....aa', 'aa....aa', 'aa....aa', 'aaaaaaaa', 'aaaaaaaa'],
+  start: ['........', '.aaaaaa.', 'aaaaaaaa', 'aaaaaaaa', '.aaaaaa.', '........', '........', '........'],
+  dpad: ['...aa...', '...aa...', '...aa...', 'aaaaaaaa', 'aaaaaaaa', '...aa...', '...aa...', '...aa...'],
+};
+const PAD_COL = { cross: '#7a9cff', circle: '#ff6a6a', triangle: '#5ff07a', square: '#ff8ad8', start: '#c8c8d8', dpad: '#c8c8d8' };
+export function padURL(name) {
+  const rows = PAD[name] || PAD.cross;
+  const out = Array.from({ length: 9 }, (_, y) => Array.from({ length: 9 }, (_, x) => {
+    const a = rows[y]?.[x] === 'a', s = rows[y - 1]?.[x - 1] === 'a';
+    return a ? 'a' : s ? 'k' : '.';
+  }).join(''));
+  return pixURL('pad|' + name, out, { a: PAD_COL[name] || '#fff', k: '#000' });
+}
+
+// memory card, 10x12
+export function cardURL() {
+  return pixURL('mcard', [
+    'kkkkkkkkk.', 'kggggggggk', 'kgkkkkkkgk', 'kgkwwwwkgk', 'kgkwrrwkgk', 'kgkwwwwkgk', 'kgkkkkkkgk',
+    'kggggggggk', 'kgyygyygGk', 'kgyygyygGk', 'kGGGGGGGGk', '.kkkkkkkk.',
+  ], { k: '#000', g: '#b8b6c8', G: '#6a6882', w: '#f4f1e8', r: '#e01b24', y: '#ffd400' });
+}
+
+// chunky octagonal HUD plate: ink outline, bevelled rim (light top-left / dark bottom-right),
+// flat face. w,h in plate pixels; the CSS scales it 3x.
+export function plateURL(w, h, rim, face, cut = 3) {
+  const key = `plate|${w}x${h}|${rim}|${face}|${cut}`;
+  if (cache.has(key)) return cache.get(key);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d');
+  const r = hexToRgb(rim), f = hexToRgb(face);
+  const L = rgb(mix(r, [255, 255, 255], 0.5)), D = rgb(mix(r, [0, 0, 0], 0.45)), R = rgb(r);
+  const FL = rgb(mix(f, [255, 255, 255], 0.12)), F = rgb(f);
+  // signed "inside" depth with cut corners (chebyshev-ish octagon)
+  const depth = (x, y) => Math.min(x, y, w - 1 - x, h - 1 - y, Math.min(x + y, (w - 1 - x) + y, x + (h - 1 - y), (w - 1 - x) + (h - 1 - y)) - cut);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const d = depth(x, y);
+    if (d < 0) continue;
+    let c;
+    if (d === 0) c = '#000';
+    else if (d <= 2) {
+      const tl = (x + y) < (w - 1 - x) + (h - 1 - y);
+      c = d === 1 ? (tl ? L : D) : R;
+    } else if (d === 3) c = '#000';
+    else c = y < h * 0.45 ? FL : F;
+    cx.fillStyle = c; cx.fillRect(x, y, 1, 1);
+  }
+  const url = cv.toDataURL(); cache.set(key, url); return url;
+}
