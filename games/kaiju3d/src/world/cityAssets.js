@@ -190,6 +190,8 @@ if (uCut.z > 0.0 && vViewPosition.z < uCut.w) {
 // snapped to the atlas texel size so the ground reads as a pixel texture.
 export function makeGroundMaterial(atlas, uniforms) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  // the ground is one huge quad: snapping its far corners would make the whole road swim
+  mat.defines = { PS1_NO_SNAP: '' };
   const [su0, sv0, su1, sv1] = rectUV(...PR.stop);
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uAtlas = { value: atlas };

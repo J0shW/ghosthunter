@@ -31,7 +31,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(-
 
 /* ---------- CRT / VHS overlay (between the canvas and the UI) ---------- */
 .crt{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.crt .scan{position:absolute;inset:0;background-repeat:repeat;background-size:2px 3px;image-rendering:pixelated;opacity:.32}
+.crt .scan{position:absolute;inset:0;background-repeat:repeat;background-size:2px 3px;image-rendering:pixelated;opacity:.2}
 .crt .vig{position:absolute;inset:0;background-size:100% 100%;image-rendering:pixelated;opacity:.5}
 .crt .band{position:absolute;left:0;right:0;top:-20px;height:12px;background-size:256px 12px;image-rendering:pixelated;opacity:0}
 .crt.track .band{animation:band .32s steps(5) both}

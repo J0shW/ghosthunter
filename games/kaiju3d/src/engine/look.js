@@ -28,6 +28,7 @@ export function installPS1() {
 
 // every material gets the shared ps1Grid uniform (three only uploads uniforms a material owns)
 const ps1Grid = { value: new THREE.Vector2(0, 0) };
+const _focus = new THREE.Vector3();
 function shareGrid(material) {
   if (material.userData.ps1) return;
   material.userData.ps1 = true;
@@ -43,14 +44,14 @@ function shareGrid(material) {
 
 const PS1Pass = {
   uniforms: {
-    tLow: { value: null }, lowSize: { value: new THREE.Vector2(256, 256) },
-    time: { value: 0 }, grain: { value: 0.07 }, levels: { value: 31 },
+    tLow: { value: null }, lowSize: { value: new THREE.Vector2(256, 256) }, scale: { value: 1 },
+    time: { value: 0 }, grain: { value: 0.05 }, levels: { value: 31 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D tLow; uniform vec2 lowSize; uniform float time; uniform float grain; uniform float levels;
+    uniform sampler2D tLow; uniform vec2 lowSize; uniform float scale; uniform float time; uniform float grain; uniform float levels;
     varying vec2 vUv;
     float bayer(vec2 p) {
       ivec2 i = ivec2(mod(p, 4.0));
@@ -60,7 +61,7 @@ const PS1Pass = {
     }
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
-      vec2 px = floor(vUv * lowSize);
+      vec2 px = floor(gl_FragCoord.xy / scale); // every low-res pixel is exactly scale x scale screen pixels
       vec3 c = texture2D(tLow, (px + 0.5) / lowSize).rgb;
       c = pow(max(c, 0.0), vec3(1.0 / 2.2));                 // to display gamma before quantizing
       c += (hash(px + fract(time) * 91.0) - 0.5) * grain;    // film/video grain per low-res pixel
@@ -71,7 +72,9 @@ const PS1Pass = {
 
 export function createLook(renderer, scene, camera) {
   renderer.toneMapping = THREE.NoToneMapping;
-  renderer.setPixelRatio(1); // the output is chunky pixels anyway
+  // render at the device's real pixels so each low-res pixel maps to a whole number of them;
+  // a fractional upscale makes pixel widths alternate and the image shimmers whenever the camera moves
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
   const rt = new THREE.WebGLRenderTarget(16, 16, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, type: THREE.HalfFloatType });
   rt.depthBuffer = true;
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ ...PS1Pass, depthTest: false, depthWrite: false }));
@@ -84,11 +87,12 @@ export function createLook(renderer, scene, camera) {
   let low = LOW;
   const view = new THREE.Vector2(), cur = new THREE.Vector2();
   function syncSize() {
-    renderer.getSize(cur);
+    renderer.getDrawingBufferSize(cur);
     if (cur.x === view.x && cur.y === view.y && u.lowSize.value.y > 0 && look._low === low) return;
     view.copy(cur); look._low = low;
-    const s = low / Math.min(cur.x, cur.y);
-    const w = Math.max(1, Math.round(cur.x * s)), h = Math.max(1, Math.round(cur.y * s));
+    const k = Math.max(1, Math.round(Math.min(cur.x, cur.y) / low));
+    const w = Math.ceil(cur.x / k), h = Math.ceil(cur.y / k);
+    u.scale.value = k;
     rt.setSize(w, h);
     u.lowSize.value.set(w, h);
     ps1Grid.value.set(w * SNAP * 0.5, h * SNAP * 0.5);
@@ -105,16 +109,29 @@ export function createLook(renderer, scene, camera) {
   }
 
   const look = {
-    quality: 'high', lowW: 0, lowH: 0, _low: 0,
+    quality: 'high', lowW: 0, lowH: 0, _low: 0, pixelLock: true, uniforms: null,
     render() {
       renderer.info.reset();
       syncSize();
       if ((scanT -= 1) <= 0) { adoptMaterials(); scanT = 30; }
+      // pixel-locked camera: move the camera only in whole low-res pixels (measured on the
+      // ground at the focus point) so the road texture shifts by full pixels instead of crawling
+      const ox = camera.position.x, oz = camera.position.z;
+      const dist = camera.position.distanceTo(_focus.set(G.cam?.x ?? ox, 0, G.cam?.z ?? oz));
+      const px = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, look.lowH);
+      const sinPitch = Math.max(0.3, (camera.position.y) / Math.max(1e-3, dist));
+      const pz = px / sinPitch;
+      if (look.pixelLock) {
+        camera.position.x = Math.round(ox / px) * px;
+        camera.position.z = Math.round(oz / pz) * pz;
+      }
+      camera.updateMatrixWorld();
       renderer.setRenderTarget(rt);
       renderer.render(scene, camera);
+      camera.position.x = ox; camera.position.z = oz; camera.updateMatrixWorld();
       look.calls = renderer.info.render.calls;
       renderer.setRenderTarget(null);
-      u.time.value = performance.now() / 1000;
+      u.time.value = Math.floor(performance.now() / 83) * 0.083; // grain changes at ~12 fps, not every frame
       renderer.render(postScene, postCam);
       sample();
     },
@@ -129,6 +146,7 @@ export function createLook(renderer, scene, camera) {
     },
   };
   renderer.info.autoReset = false;
+  look.uniforms = u;
 
   // auto quality: if frames run slow for 3 s of play, drop the internal resolution once
   let acc = 0, n = 0, lastT = 0, stepped = false;
