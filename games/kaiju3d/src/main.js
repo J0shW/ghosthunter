@@ -77,6 +77,7 @@ function endRun(won) {
   const s = G.save, c = r.characterId;
   s.totals.runs++; s.totals.kills += r.kills; s.totals.buildings += r.buildings;
   s.totals.bossesKilled += r.bossesKilled; if (won) s.totals.wins++;
+  r.biomassBanked = Math.round(r.gold * (won ? 1.5 : 1)); s.biomass = (s.biomass || 0) + r.biomassBanked; s.totals.biomass += r.biomassBanked;
   const b = s.best[c] || { time: 0, score: 0, kills: 0, won: false };
   s.best[c] = { time: Math.max(b.time, r.time), score: Math.max(b.score, Math.round(r.score)), kills: Math.max(b.kills, r.kills), won: b.won || won };
   for (const id in CHARACTERS) {

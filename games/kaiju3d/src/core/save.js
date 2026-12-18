@@ -7,6 +7,8 @@ const DEFAULTS = {
   best: {},                    // characterId -> { time, score, kills, won }
   totals: { runs: 0, kills: 0, buildings: 0, bossesKilled: 0, wins: 0, biomass: 0 },
   seenItems: [],               // item/weapon ids ever picked (for the codex)
+  biomass: 0,                  // meta currency (banked after each run)
+  lab: {},                     // labUpgradeId -> level (content/lab.js)
   settings: { sfx: 0.8, music: 0.5, shake: 1, damageNumbers: true, quality: 'auto' },
 };
 
