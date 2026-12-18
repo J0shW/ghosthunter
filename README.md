@@ -1,11 +1,12 @@
-# PICO-8 games
+# Phone games
 
-A home for several small PICO-8 games, each built to be played on a phone.
+A home for several small games, each built to be played on a phone. Most are PICO-8 carts; Kaiju Survivors 3D is a Three.js game.
 
 | Game | What it is |
 |---|---|
 | [Ghost Hunter](games/ghosthunter) | Push-your-luck "inverse minesweeper": dig up ghosts, dodge curses, survive five nights. |
 | [Kaiju Survivors](games/kaiju) | Arena survival: you are a kaiju rampaging through a city while the army escalates. |
+| [Kaiju Survivors 3D](games/kaiju3d) | Three.js take on Kaiju Survivors: six monsters, deep builds, mini bosses and a final boss. Build with `npm install && npx vite build` in its folder. |
 
 ## Layout
 
