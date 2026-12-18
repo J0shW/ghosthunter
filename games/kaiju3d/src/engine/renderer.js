@@ -28,7 +28,7 @@ export function createRenderer(canvas) {
   const cam = {
     x: 0, z: 0,            // focus point
     lookX: 0, lookZ: 0,    // lookahead offset
-    height: 44, back: 30,  // offset from focus
+    height: 58, back: 40,  // offset from focus (pulled back so incoming enemies are visible)
     zoom: 1, zoomTarget: 1,
     trauma: 0,             // 0..1, shake = trauma^2
     kick: new THREE.Vector3(), // one-off directional kick

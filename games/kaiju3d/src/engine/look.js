@@ -142,7 +142,7 @@ export function createLook(renderer, scene, camera) {
       L.sun.color.set(0xc8d0ff); L.sun.intensity = 1.1; L.sun.position.set(-30, 60, 24);
       L.hemi.color.set(0x7a70d0); L.hemi.groundColor.set(0x3a2030); L.hemi.intensity = 1.0;
       scene.background = new THREE.Color(0x0a0618);
-      scene.fog = new THREE.Fog(0x0a0618, 45, 105);
+      scene.fog = new THREE.Fog(0x0a0618, 70, 150); // camera sits ~70 m from the action
     },
   };
   renderer.info.autoReset = false;

@@ -3,6 +3,7 @@
 //
 // G.pickups.drop(kind, x, z, value, opts)
 //   kind: 'xp' | 'gold' | 'heal' | 'magnet' | 'chest' | 'bomb'
+// Emits 'chestDropped' (pickup) when a crate appears (UI points an arrow at it).
 // G.pickups.dropXp(x, z, total)  splits into gem sizes
 
 import * as THREE from 'three';
@@ -10,13 +11,15 @@ import { G } from '../core/game.js';
 import { InstancedModel } from '../core/instancing.js';
 
 const KINDS = {
-  xp1: { parts: [{ geo: new THREE.OctahedronGeometry(0.35, 0), color: 0x5fff8a, emissive: 0x20a040 }], cap: 600 },
-  xp2: { parts: [{ geo: new THREE.OctahedronGeometry(0.5, 0), color: 0x5fd0ff, emissive: 0x2070c0 }], cap: 300 },
-  xp3: { parts: [{ geo: new THREE.OctahedronGeometry(0.7, 0), color: 0xff70ff, emissive: 0xa020a0 }], cap: 150 },
+  // XP gems are big, unlit-bright and spin so they read at a glance (players missed the small ones)
+  xp1: { parts: [{ geo: new THREE.OctahedronGeometry(0.6, 0), color: 0x7dffa0, emissive: 0x40ff70, scale: [1, 1.5, 1] }], cap: 600 },
+  xp2: { parts: [{ geo: new THREE.OctahedronGeometry(0.85, 0), color: 0x8fe4ff, emissive: 0x30b0ff, scale: [1, 1.5, 1] }], cap: 300 },
+  xp3: { parts: [{ geo: new THREE.OctahedronGeometry(1.15, 0), color: 0xff9cff, emissive: 0xff40ff, scale: [1, 1.5, 1] }], cap: 150 },
   gold: { parts: [{ geo: new THREE.CylinderGeometry(0.35, 0.35, 0.12, 8), color: 0xffd040, emissive: 0x806000, rot: [Math.PI / 2, 0, 0] }], cap: 200 },
   heal: { parts: [{ geo: new THREE.SphereGeometry(0.5, 8, 6), color: 0xff5060, emissive: 0x801020 }, { geo: new THREE.CylinderGeometry(0.12, 0.12, 0.8, 5), color: 0xfff0e0, pos: [0.4, 0, 0], rot: [0, 0, Math.PI / 2] }], cap: 40 },
   magnet: { parts: [{ geo: new THREE.TorusGeometry(0.5, 0.18, 6, 10, Math.PI), color: 0xff3030, emissive: 0x801010 }], cap: 10 },
-  chest: { parts: [{ geo: new THREE.BoxGeometry(1.6, 1.1, 1.1), color: 0xc08030, emissive: 0x402000 }, { geo: new THREE.BoxGeometry(1.7, 0.3, 1.2), color: 0xffd040, emissive: 0x806000, pos: [0, 0.55, 0] }], cap: 10 },
+  // supply crate: big, gold-trimmed, with a tall light pillar visible from across the screen
+  chest: { parts: [{ geo: new THREE.BoxGeometry(3.2, 2.2, 2.2), color: 0xc08030, emissive: 0x603000 }, { geo: new THREE.BoxGeometry(3.4, 0.6, 2.4), color: 0xffd040, emissive: 0xffb000, pos: [0, 1.1, 0] }, { geo: new THREE.CylinderGeometry(0.35, 0.6, 60, 6, 1, true), color: 0xffe070, emissive: 0xffc020, pos: [0, 30, 0] }], cap: 10 },
   bomb: { parts: [{ geo: new THREE.SphereGeometry(0.55, 8, 6), color: 0x303030 }, { geo: new THREE.CylinderGeometry(0.08, 0.08, 0.4, 4), color: 0xffa040, emissive: 0xff6000, pos: [0, 0.6, 0] }], cap: 10 },
 };
 
@@ -39,6 +42,7 @@ export function createPickups() {
       const a = Math.random() * Math.PI * 2, s = opts.burst ?? (kind === 'xp' ? 4 : 2);
       const p = { kind, look, x, z, y: 0.6, vx: Math.cos(a) * s, vz: Math.sin(a) * s, vy: kind === 'chest' ? 0 : 6, value, idx, t: 0, pull: false, opts };
       list.push(p);
+      if (kind === 'chest') { G.events.emit('chestDropped', p); G.fx?.ring?.(x, z, 10, 0xffd040, 0.8); }
       return p;
     },
     dropXp(x, z, total) {
@@ -69,7 +73,8 @@ export function createPickups() {
         const fr = Math.exp(-(p.pull ? 3 : 6) * dt); p.vx *= fr; p.vz *= fr;
         p.x += p.vx * dt; p.z += p.vz * dt;
         const bob = Math.sin(p.t * 4 + i) * 0.15;
-        model(p.look).set(p.idx, p.x, p.y + bob, p.z, p.t * 2, p.kind === 'chest' ? 1 : 1);
+        const big = p.kind === 'chest' ? 1 + Math.max(0, 1 - p.t * 2) * 0.6 : 1; // crates land with a pop
+        model(p.look).set(p.idx, p.x, p.y + (p.kind === 'chest' ? 0.5 : bob + 0.6), p.z, p.kind === 'chest' ? 0 : p.t * 3, big);
         if (p.t > 90 && p.kind === 'xp' && !p.pull) { model(p.look).free(p.idx); list.splice(i, 1); }
       }
       for (const k in models) models[k].commit();
@@ -79,7 +84,7 @@ export function createPickups() {
 
   function collect(p) {
     const pl = G.player;
-    if (p.kind === 'xp') G.progression.addXp(p.value);
+    if (p.kind === 'xp') { G.progression.addXp(p.value); G.fx?.spark?.(p.x, 1.5, p.z, 2, p.look === 'xp3' ? 0xff60ff : p.look === 'xp2' ? 0x60c0ff : 0x60ff90); }
     else if (p.kind === 'gold') { G.run.gold += Math.round(p.value * pl.stats.greed); }
     else if (p.kind === 'heal') pl.heal(p.value || 20);
     else if (p.kind === 'magnet') pickups.magnetAll();

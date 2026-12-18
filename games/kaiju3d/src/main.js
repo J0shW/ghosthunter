@@ -56,8 +56,29 @@ G.events.on('buildingDown', (b) => {
   r.buildings++;
   r.combo++; r.comboTimer = 3;
   r.score += (b.score || 50) * (1 + Math.min(r.combo, 40) * 0.1);
+  // wrecking pays XP too (small next to kills), so destruction always feels rewarding
+  const bx = b.x ?? b.cx, bz = b.z ?? b.cz;
+  if (typeof bx === 'number') G.pickups.dropXp(bx, bz, 1 + Math.round((b.h || b.height || 8) / 8));
 });
-G.events.on('playerDied', () => endRun(false));
+G.events.on('playerHit', (dmg, source) => {
+  const n = source?.def?.name || source?.name || (typeof source === 'string' ? source : null);
+  if (n && G.run) G.run.lastHitBy = n;
+});
+// death: slow motion and a beat on the fallen kaiju before the results, so it's clear what happened
+const DEATH_BEAT = 2.4; // real seconds
+G.events.on('playerDied', () => {
+  if (G.dying > 0) return;
+  G.dying = DEATH_BEAT;
+  G.run.killedBy = G.run.lastHitBy || null;
+  G.timeScale = 0.2;
+  G.cam.zoomTarget = 0.62;
+  G.cam.shake?.(0.6);
+  G.fx?.flash?.(0xff2020, 0.45);
+  const p = G.player;
+  G.fx?.text?.(p.x, 9, p.z, 'KAIJU DOWN', 0xff4040);
+  if (G.run.killedBy) G.fx?.text?.(p.x, 6.5, p.z, 'BY ' + String(G.run.killedBy).toUpperCase(), 0xffd040);
+  G.audio?.sfx?.('explosion', { size: 3 });
+});
 G.events.on('bossKilled', (e) => { if (e.def.final) endRun(true); });
 
 export function startRun(characterId = 'rex') {
@@ -68,7 +89,7 @@ export function startRun(characterId = 'rex') {
   createPlayer(characterId);
   G.arsenal.add(CHARACTERS[characterId].weapon);
   G.cam.x = G.player.x; G.cam.z = G.player.z;
-  G.hitstop = 0; G.timeScale = 1;
+  G.hitstop = 0; G.timeScale = 1; G.dying = 0; G.cam.zoomTarget = 1;
   G.state = 'play';
   G.audio.music('run');
   G.events.emit('runStart');
@@ -103,6 +124,7 @@ function frame(now) {
   G.time += real; G.frame++;
   G.input.update();
 
+  if (G.dying > 0) { G.dying -= real; if (G.dying <= 0) { G.dying = 0; G.timeScale = 1; G.cam.zoomTarget = 1; endRun(false); } }
   if (G.state === 'play') {
     if (G.input.pressed('pause')) G.state = 'paused';
     let dt = real * G.timeScale * (G.debug.fast || 1);

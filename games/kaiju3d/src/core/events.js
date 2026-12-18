@@ -19,6 +19,7 @@
 //  'runStart'      ()
 //  'runEnd'        (won)
 //  'waveEvent'     (name)                  director announcements ("DEFCON 3", etc)
+//  'chestDropped'  (pickup)                a supply crate appeared (boss/elite drop)
 //  'labBought'     (id, level)             meta upgrade bought in the Lab
 
 export class Events {

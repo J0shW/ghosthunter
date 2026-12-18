@@ -64,7 +64,10 @@ export function createArsenal() {
       G.events.emit('weaponEvolved', id, into);
       return nw;
     },
-    update(dt) { for (const w of arsenal.list) w.def.update?.(w, dt); },
+    update(dt) {
+      if (G.player?.dead) return; // no more firing once the kaiju falls
+      for (const w of arsenal.list) w.def.update?.(w, dt);
+    },
     clear() { for (const w of arsenal.list) w.def.dispose?.(w); arsenal.list.length = 0; },
   };
   G.arsenal = arsenal;
