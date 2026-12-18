@@ -2,7 +2,8 @@
 // every instrument and effect is synthesised once into a small 22.05 kHz, bit-crushed
 // AudioBuffer ("sample") when audio unlocks, then played back like a 1997 sound chip plays
 // samples: one buffer source + gain per voice, pitched with playbackRate. Cheap on phones.
-// Music is a city-pop / J-funk run theme with intensity layers, a boss track, a test-card
+// Music is a deep, groovy neon-night city-pop run theme (royal-road changes, resonant synth
+// bass, side-chained Rhodes/pads, SPU-style reverb + tape delay) with intensity layers, a boss track, a test-card
 // title theme, plus TV news jingle stings, emergency alert chimes, a helicopter rotor bed
 // under the live broadcast and chunky explosions.
 //
@@ -43,6 +44,7 @@ export function createAudio() {
   let schedTimer = null;
   let duck = 1, stingDuckUntil = 0;
   let rotor = null;           // { src, gain, level }
+  let verbIn = null, dlyIn = null, dly = null; // music fx sends
 
   const settings = () => G.save?.settings || { sfx: 0.8, music: 0.5 };
 
@@ -56,6 +58,20 @@ export function createAudio() {
     master = ctx.createGain(); master.gain.value = 0.9;
     sfxBus = ctx.createGain(); musicBus = ctx.createGain(); stingBus = ctx.createGain();
     sfxBus.connect(comp); musicBus.connect(comp); stingBus.connect(comp); comp.connect(master); master.connect(ctx.destination);
+    // PS1-SPU-style music reverb + tape delay (sends; the dry signal stays on musicBus)
+    try {
+      verbIn = ctx.createGain();
+      const conv = ctx.createConvolver(); conv.buffer = makeIR(2.6);
+      const rlp = ctx.createBiquadFilter(); rlp.type = 'lowpass'; rlp.frequency.value = 3400;
+      const rhp = ctx.createBiquadFilter(); rhp.type = 'highpass'; rhp.frequency.value = 180;
+      verbIn.connect(rhp); rhp.connect(conv); conv.connect(rlp); rlp.connect(musicBus);
+      dlyIn = ctx.createGain();
+      dly = ctx.createDelay(2);
+      const fb = ctx.createGain(); fb.gain.value = 0.42;
+      const dlp = ctx.createBiquadFilter(); dlp.type = 'lowpass'; dlp.frequency.value = 2200;
+      const dret = ctx.createGain(); dret.gain.value = 0.55;
+      dlyIn.connect(dly); dly.connect(dlp); dlp.connect(fb); fb.connect(dly); dlp.connect(dret); dret.connect(musicBus); dret.connect(verbIn);
+    } catch (e) { verbIn = dlyIn = dly = null; }
     try { S = renderAll(); } catch (e) { warnOnce('render', e); S = {}; }
     audio.setVolumes();
     schedTimer = setInterval(schedule, 25);
@@ -146,6 +162,21 @@ export function createAudio() {
     }
   }
 
+  // stereo reverb impulse: dark, smooth exponential tail with a short pre-delay
+  function makeIR(sec) {
+    const sr = ctx.sampleRate, n = Math.floor(sec * sr), pre = Math.floor(0.018 * sr);
+    const b = ctx.createBuffer(2, n, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c); let y = 0;
+      for (let i = pre; i < n; i++) {
+        const t = (i - pre) / sr, k = 0.5 * Math.exp(-t * 1.2) + 0.08;
+        y += k * ((Math.random() * 2 - 1) - y);
+        d[i] = y * Math.pow(1 - (i - pre) / (n - pre), 2.2) * 0.9;
+      }
+    }
+    return b;
+  }
+
   function renderAll() {
     const B = {};
     // ---- instruments (music) ----
@@ -163,7 +194,19 @@ export function createAudio() {
         d[i] = (Math.sin(TAU * f * t + I * Math.sin(TAU * f * t)) * 0.85 + Math.sin(TAU * 2 * f * t) * 0.35 * Math.exp(-t * 18)) * att(t, 0.002) * Math.exp(-t * 2.4);
       }
     }, 11);
-    B.ep = buf(2.0, (d, n) => { fm(d, n, { f: 261.63, i0: 1.5, i1: 0.15, idec: 2.6, amp: 0.55, dec: 1.1 }); sweep(d, n, { f0: 261.63 * 14, amp: 0.08, dec: 30 }); }, 11);
+    B.synbass = buf(0.9, (d, n) => { // resonant analog-style funk bass, A1
+      let p = 0, p2 = 0, low = 0, band = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / SR; p += 55 / SR; p2 += 55.3 / SR;
+        const v = saw(p) * 0.6 + sq(p2, 0.5) * 0.4;
+        const fc = 170 + 2300 * Math.exp(-t * 16), f = 2 * Math.sin(Math.PI * fc / SR);
+        const hi = v - low - 0.32 * band; band += f * hi; low += f * band;
+        d[i] = Math.tanh(low * 1.6) * 0.62 * att(t, 0.002) * Math.exp(-t * 2.2);
+      }
+    }, 12);
+    B.sub = buf(1.6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; d[i] = (Math.sin(TAU * 55 * t) + 0.18 * Math.sin(TAU * 110 * t)) * 0.7 * att(t, 0.01) * Math.exp(-t * 1.1); } }, 12);
+    B.shaker = buf(0.09, (d, n) => nz(d, n, { f0: 11000, hp: 5200, amp: 0.55, env: (t) => att(t, 0.012) * Math.exp(-t * 45) }), 9);
+    B.ep = buf(2.0, (d, n) => { fm(d, n, { f: 261.63, i0: 1.5, i1: 0.15, idec: 2.6, amp: 0.55, dec: 1.1 }); sweep(d, n, { f0: 261.63 * 14, amp: 0.08, dec: 30 }); }, 12);
     B.brass = buf(1.0, (d, n) => sawStack(d, n, { f: 261.63, amp: 0.75, a: 0.014, dec: 3, sus: 0.6, lp0: 3800, lp1: 1300, lpd: 5 }), 10);
     B.lead = buf(1.2, (d, n) => {
       let p = 0, y = 0; const k = lpK(3600);
@@ -271,7 +314,7 @@ export function createAudio() {
     src.stop(t + len + 0.02);
     return len;
   }
-  const BASE = { bass: 33, ep: 60, brass: 60, lead: 72, pad: 60, bell: 72, orch: 48, blip: 84, tom: 50 };
+  const BASE = { synbass: 33, sub: 33, bass: 33, ep: 60, brass: 60, lead: 72, pad: 60, bell: 72, orch: 48, blip: 84, tom: 50 };
   const note = (inst, m, t, vol, out, cut = 0) => play(inst, t, mtof(m) / mtof(BASE[inst] ?? 60), vol, out, cut);
 
   // ---------- sfx definitions: (t, o, out) -> duration ----------
@@ -434,31 +477,37 @@ export function createAudio() {
   // music: step sequencer over the samples (16ths, 4 bars per loop)
   // =====================================================================
   // chords per bar: [[step, bassMidi, [voicing...]], ...]
+  // royal-road city-pop changes in Db: Gbmaj9 - Ab13 - Fm9 - Bbm9 | Gbmaj9 - Ab13 - Fm7 Bb7b9 - Ebm9 Ab13
+  const ROYAL = [
+    [[0, 42, [58, 61, 65, 68]]], [[0, 44, [54, 60, 63, 65]]], [[0, 41, [56, 60, 63, 67]]], [[0, 46, [56, 60, 61, 65]]],
+    [[0, 42, [58, 61, 65, 68]]], [[0, 44, [54, 60, 63, 65]]], [[0, 41, [56, 60, 63, 65]], [8, 46, [56, 59, 62, 65]]], [[0, 39, [54, 58, 61, 65]], [8, 44, [54, 60, 63, 65]]]];
+  const ROYAL_MEL = [
+    [[0, 77, 3], [3, 75, 3], [6, 73, 2], [8, 72, 4], [12, 73, 2], [14, 75, 2]], [[0, 77, 6], [6, 80, 2], [8, 77, 4], [12, 75, 4]],
+    [[0, 72, 3], [3, 75, 3], [6, 77, 2], [8, 80, 6], [14, 79, 2]], [[0, 77, 8], [8, 73, 4], [12, 75, 4]],
+    [[0, 77, 3], [3, 75, 3], [6, 73, 2], [8, 72, 4], [12, 70, 2], [14, 72, 2]], [[0, 73, 4], [4, 75, 4], [8, 77, 2], [10, 80, 2], [12, 82, 4]],
+    [[0, 80, 4], [4, 79, 2], [6, 77, 2], [8, 74, 4], [12, 77, 4]], [[0, 75, 6], [6, 73, 2], [8, 72, 8]]];
+  // chords per bar: [[step, bassMidi, [voicing...]], ...]; verb = reverb send
   const TRACKS = {
-    // test-card theme: mellow city-pop, Dbmaj9 - C9 - Fm9 - Ebm9 Ab13
-    title: { bpm: 90, swing: 0.16, bars: [
-      [[0, 37, [60, 63, 65, 68]]], [[0, 36, [58, 62, 64, 67]]], [[0, 41, [56, 60, 63, 67]]], [[0, 39, [56, 61, 63, 66]], [8, 44, [54, 60, 63, 66]]]],
-      mel: [[[0, 75, 6], [6, 77, 2], [8, 80, 8]], [[0, 79, 4], [4, 76, 4], [8, 74, 8]], [[0, 75, 4], [4, 72, 2], [6, 75, 2], [8, 77, 8]], [[0, 78, 4], [4, 77, 4], [8, 75, 4], [12, 72, 4]]] },
-    // run: J-funk in F, Fmaj9 - E9 - Am9 - Gm9 C13 (the classic city-pop turnaround)
-    run: { bpm: 112, swing: 0.12, bars: [
-      [[0, 41, [57, 60, 64, 67]]], [[0, 40, [56, 59, 62, 66]]], [[0, 45, [60, 64, 67, 71]]], [[0, 43, [58, 62, 65, 69]], [8, 48, [58, 62, 64, 69]]]],
-      mel: [[[0, 72, 4], [4, 74, 2], [6, 76, 2], [8, 77, 4], [12, 76, 2], [14, 74, 2]], [[0, 76, 6], [6, 74, 2], [8, 71, 4], [12, 68, 4]],
-        [[0, 72, 4], [4, 76, 2], [6, 79, 2], [8, 81, 6], [14, 79, 2]], [[0, 77, 4], [4, 76, 2], [6, 74, 2], [8, 72, 4], [12, 70, 2], [14, 69, 2]]] },
+    // test card: slow late-night Rhodes over the royal road
+    title: { bpm: 84, swing: 0.14, verb: 0.55, bars: ROYAL, mel: ROYAL_MEL },
+    // run: deep, groovy neon-night city pop / future funk, layered by intensity
+    run: { bpm: 104, swing: 0.1, verb: 0.3, bars: ROYAL, mel: ROYAL_MEL },
     // boss: driving D minor, Dm - Bb - C - A7
-    boss: { bpm: 138, swing: 0, bars: [
+    boss: { bpm: 132, swing: 0, verb: 0.2, bars: [
       [[0, 38, [62, 65, 69]]], [[0, 34, [62, 65, 70]]], [[0, 36, [60, 64, 67]]], [[0, 33, [61, 64, 67, 69]]]],
       mel: [[[0, 74, 2], [2, 77, 2], [4, 81, 4], [8, 79, 2], [10, 77, 2], [12, 76, 4]], [[0, 77, 4], [4, 74, 4], [8, 70, 4], [12, 74, 4]],
         [[0, 76, 2], [2, 79, 2], [4, 84, 4], [8, 82, 2], [10, 81, 2], [12, 79, 4]], [[0, 81, 6], [6, 79, 2], [8, 76, 4], [12, 73, 4]]] },
     // off-air: slow, sad, Am9 - Fmaj7 - Dm9 - E7sus
-    over: { bpm: 70, swing: 0.1, bars: [
+    over: { bpm: 70, swing: 0.1, verb: 0.6, bars: [
       [[0, 45, [60, 64, 67, 71]]], [[0, 41, [57, 60, 64, 67]]], [[0, 38, [57, 60, 64, 65]]], [[0, 40, [57, 59, 62, 64]]]],
       mel: [[[0, 76, 8], [8, 72, 8]], [[0, 74, 8], [8, 69, 8]], [[0, 72, 8], [8, 69, 8]], [[0, 71, 16]]] },
     // special report: bright fanfare, C - F/C - G/B - C
-    win: { bpm: 118, swing: 0.06, bars: [
+    win: { bpm: 118, swing: 0.06, verb: 0.3, bars: [
       [[0, 36, [60, 64, 67, 72]]], [[0, 36, [60, 65, 69, 72]]], [[0, 35, [59, 62, 67, 71]]], [[0, 36, [60, 64, 67, 72]], [8, 43, [59, 62, 65, 67]]]],
       mel: [[[0, 72, 4], [4, 76, 4], [8, 79, 6], [14, 77, 2]], [[0, 77, 4], [4, 81, 4], [8, 84, 8]], [[0, 83, 4], [4, 79, 4], [8, 74, 6], [14, 76, 2]], [[0, 72, 12], [12, 74, 4]]] },
   };
-  const RUN_BASS = [[0, 0, 1], [3, 12, 0.55], [6, 0, 0.8], [7, 12, 0.5], [10, 7, 0.7], [11, 10, 0.5], [14, 12, 0.65], [15, 0, 0.5]];
+  // [step, offset from (root - 12), vel, length in 16ths]: syncopated octave-jumping groove
+  const RUN_BASS = [[0, 0, 1, 2.5], [3, 0, 0.42, 0.8], [4, 12, 0.7, 0.9], [6, 0, 0.8, 1.2], [8, 0, 0.9, 2], [10, 12, 0.62, 0.9], [11, 10, 0.5, 0.9], [13, 7, 0.6, 1], [14, 12, 0.72, 1.4]];
 
   function runIntensity() {
     const r = G.run; if (!r) return 0.3;
@@ -473,47 +522,56 @@ export function createAudio() {
   }
 
   function playStep(c, t) {
-    const d = c.def, out = c.bus, st = c.step % 16, bar = Math.floor(c.step / 16) % 4, loop = Math.floor(c.step / 64);
+    const d = c.def, out = c.bus, st = c.step % 16, nb = d.bars.length, bar = Math.floor(c.step / 16) % nb, loop = Math.floor(c.step / (16 * nb));
+    const pump = c.pump, lead = c.lead;
+    const duckKick = (t2, depth = 0.45) => { pump.gain.setValueAtTime(1 - depth, t2); pump.gain.setTargetAtTime(1, t2 + 0.03, 0.085); };
     const sp = 60 / d.bpm / 4; // seconds per 16th
     const [cs, root, voicing] = chordAt(d, bar, st);
     const changed = cs === st;
-    const mel = d.mel[bar];
-    const melAt = (lv, inst, oct = 0, gate = 0.9) => { for (const [s, m, l] of mel) if (s === st) note(inst, m + oct, t, lv, out, sp * l * gate); };
+    const mel = d.mel[bar % d.mel.length];
+    const melAt = (lv, inst, oct = 0, gate = 0.9) => { for (const [s, m, l] of mel) if (s === st) note(inst, m + oct, t, lv, lead, sp * l * gate); };
     const name = c.name;
     if (name === 'title') {
-      if (changed) { for (const m of voicing) note('ep', m, t, 0.11, out, sp * (cs === 0 && d.bars[bar].length === 1 ? 15 : 7.5)); note('bass', root, t, 0.4, out, sp * 6); }
-      if (st === 10 && d.bars[bar].length === 1) note('bass', root + 12, t, 0.25, out, sp * 2);
-      if (st === 0 || st === 7) play('kick', t, 1, 0.35, out);
-      if (st === 4 || st === 12) play('chk', t, 1.4, 0.3, out);
-      if (st % 2 === 0) play('hatC', t, 1, st % 4 === 2 ? 0.16 : 0.08, out);
-      if (st === 0 && bar === 0) note('pad', 72, t, 0.1, out, sp * 60);
-      if (loop % 2 === 1) melAt(0.12, 'lead', 0, 0.85); else melAt(0.18, 'bell', 0);
+      if (changed) {
+        for (const m of voicing) note('ep', m, t + rnd(0, 0.025), 0.1, pump, sp * (d.bars[bar].length === 1 ? 15 : 7.5));
+        note('sub', root - 12, t, 0.3, out, sp * 7); note('synbass', root - 12, t, 0.22, out, sp * 3);
+      }
+      if (st === 10 && d.bars[bar].length === 1) note('synbass', root, t, 0.16, out, sp * 1.2);
+      if (st === 0 || st === 10) { play('kick', t, 0.92, 0.4, out); duckKick(t, 0.3); }
+      if (st === 4 || st === 12) play('chk', t, 1.3, 0.22, pump);
+      play('shaker', t, rnd(0.95, 1.05), st % 2 ? 0.05 : 0.09, out);
+      if (st === 0 && bar % 4 === 0) note('pad', 72, t, 0.07, pump, sp * 60);
+      if (loop % 2 === 1) melAt(0.1, 'lead', 0, 0.85); else melAt(0.16, 'bell', 0);
     } else if (name === 'run') {
       const I = runIntensity(); c.I = I;
-      // drums
-      if (st === 0 || st === 7 || st === 10 || (I > 0.55 && st === 13)) play('kick', t, 1, st === 0 ? 0.7 : 0.55, out);
-      if (I > 0.18 && (st === 4 || st === 12)) { play('snare', t, 1, 0.42, out); if (I > 0.5) play('clap', t, 1, 0.3, out); }
-      if (I > 0.85 && st === 15 && bar === 3) play('snare', t, 1.1, 0.25, out);
-      if (I > 0.08 && st % 2 === 0) play('hatC', t, 1, st % 4 === 2 ? 0.2 : 0.12, out);
-      if (I > 0.45 && st % 2 === 1) play('hatC', t, 1.1, 0.08, out);
-      if (I > 0.3 && st === 14) play('hatO', t, 1, 0.14, out);
-      // slap bass
-      for (const [s, off, v] of RUN_BASS) if (s === st) note('bass', root + off, t, 0.48 * v, out, sp * (off ? 1 : 1.6));
-      // EP comping on the off-beats, funk guitar chicks
-      if (I > 0.22 && (st === 2 || st === 6 || st === 11 || (bar % 2 === 1 && st === 14))) for (const m of voicing) note('ep', m, t, 0.08, out, sp * 1.4);
-      if (I > 0.4 && st % 4 === 2) play('chk', t, rnd(0.97, 1.03), 0.22, out);
-      // pad only early (atmosphere), brass stabs later, melody at high intensity
-      if (I < 0.5 && changed) for (const m of voicing) note('pad', m, t, 0.05, out, sp * 15);
-      if (I > 0.55 && ((st === 0 && (bar === 0 || bar === 2)) || (st === 14 && bar === 3))) for (const m of voicing) note('brass', m + 12, t, 0.075, out, sp * 1.6);
-      if (I > 0.72) melAt(0.16, 'lead', 0);
-      if (I > 0.9 && st === 0 && bar === 0) note('orch', 41 + 12, t, 0.35, out);
+      const four = I > 0.32;
+      // drums: broken beat early, four-on-the-floor once the city is on fire
+      if (four ? st % 4 === 0 : (st === 0 || st === 7 || st === 10)) { play('kick', t, 0.95, st === 0 ? 0.72 : 0.6, out); duckKick(t, four ? 0.5 : 0.35); }
+      if (four && I > 0.6 && st === 14 && bar % 2 === 1) play('kick', t, 0.95, 0.4, out);
+      if (I > 0.16 && (st === 4 || st === 12)) { play('snare', t, 0.92, 0.36, pump); play('clap', t, 1, I > 0.45 ? 0.3 : 0.16, pump); }
+      if (I > 0.85 && st === 15 && bar % 4 === 3) play('snare', t, 1.1, 0.22, out);
+      play('shaker', t, rnd(0.95, 1.05), (st % 2 ? 0.05 : 0.09) * (0.7 + I * 0.6), out);
+      if (I > 0.36 && st % 4 === 2) play('hatO', t, 1.05, 0.11, out);
+      // deep synth bass groove + sub on the downbeat
+      for (const [s2, off, v, l] of RUN_BASS) if (s2 === st) note('synbass', root - 12 + off, t, 0.46 * v, out, sp * l);
+      if (changed) note('sub', root - 12, t, 0.34, out, sp * (d.bars[bar].length === 1 ? 6 : 4));
+      // Rhodes comping on the off-beats (pumped), funk guitar chicks
+      if (I > 0.12 && (st === 2 || st === 6 || st === 11 || (bar % 2 === 1 && st === 14))) for (const m of voicing) note('ep', m, t + rnd(0, 0.012), 0.075, pump, sp * 1.6);
+      if (I > 0.42 && st % 4 === 2) play('chk', t, rnd(0.97, 1.03), 0.18, out);
+      // lush pad early, brass stabs later, melody (with tape delay) at high intensity
+      if (I < 0.6 && changed) for (const m of voicing) note('pad', m, t, 0.055, pump, sp * (d.bars[bar].length === 1 ? 15 : 7.5));
+      if (I > 0.55 && ((st === 0 && bar % 2 === 0) || (st === 14 && bar % 4 === 3))) for (const m of voicing) note('brass', m + 12, t, 0.07, pump, sp * 1.6);
+      if (I > 0.7) melAt(0.14, 'lead', 0);
+      else if (I > 0.45 && loop % 2 === 1) melAt(0.12, 'bell', 0);
+      if (I > 0.9 && st === 0 && bar === 0) note('orch', 42 + 12, t, 0.3, out);
     } else if (name === 'boss') {
-      if (st % 4 === 0) play('kick', t, 1, 0.7, out);
-      if (st === 4 || st === 12) { play('snare', t, 1, 0.45, out); play('clap', t, 1, 0.25, out); }
+      if (st % 4 === 0) { play('kick', t, 1, 0.7, out); duckKick(t, 0.45); }
+      if (st === 4 || st === 12) { play('snare', t, 1, 0.45, out); play('clap', t, 1, 0.25, pump); }
       if (bar === 3 && st >= 12) play('tom', t, [1.3, 1.15, 1, 0.85][st - 12], 0.5, out);
       play('hatC', t, 1, st % 2 ? 0.08 : 0.16, out);
-      if (st % 2 === 0) note('bass', root + (st % 4 === 2 ? 12 : 0), t, 0.45, out, sp * 1.5);
-      if (st === 0 || st === 3 || st === 6 || (st === 10 && bar % 2 === 1)) for (const m of voicing) note('brass', m, t, 0.09, out, sp * (st === 6 ? 2.5 : 1.2));
+      if (st % 2 === 0) note('synbass', root - 12 + (st % 4 === 2 ? 12 : 0), t, 0.42, out, sp * 1.5);
+      if (st === 0) note('sub', root - 12, t, 0.3, out, sp * 3);
+      if (st === 0 || st === 3 || st === 6 || (st === 10 && bar % 2 === 1)) for (const m of voicing) note('brass', m, t, 0.09, pump, sp * (st === 6 ? 2.5 : 1.2));
       if (st === 0 && (bar === 0 || bar === 2)) note('orch', root + 12, t, 0.4, out);
       melAt(0.15, 'lead', 0, 0.8);
     } else if (name === 'over') {
@@ -556,7 +614,8 @@ export function createAudio() {
       old.gain.cancelScheduledValues(ctx.currentTime);
       old.gain.setValueAtTime(old.gain.value, ctx.currentTime);
       old.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.6);
-      setTimeout(() => { try { old.disconnect(); } catch (e) { /* */ } }, 1500);
+      const oc = cur;
+      setTimeout(() => { for (const nd of [oc.bus, oc.send, oc.lead]) { try { nd?.disconnect(); } catch (e) { /* */ } } }, 1500);
       cur = null;
     }
     if (!name || !TRACKS[name]) return;
@@ -564,7 +623,13 @@ export function createAudio() {
     bus.gain.setValueAtTime(0, ctx.currentTime);
     bus.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.5);
     bus.connect(musicBus);
-    cur = { name, def: TRACKS[name], bus, step: 0, next: ctx.currentTime + 0.08 };
+    const def = TRACKS[name];
+    const pump = ctx.createGain(); pump.connect(bus);       // side-chained: dips on every kick
+    const lead = ctx.createGain(); lead.connect(pump);      // melody: also feeds the tape delay
+    let send = null;
+    if (verbIn) { send = ctx.createGain(); send.gain.value = def.verb ?? 0.3; bus.connect(send); send.connect(verbIn); }
+    if (dlyIn) { const ls = ctx.createGain(); ls.gain.value = 0.5; lead.connect(ls); ls.connect(dlyIn); dly.delayTime.setValueAtTime(60 / def.bpm * 0.75, ctx.currentTime); }
+    cur = { name, def, bus, pump, lead, send, step: 0, next: ctx.currentTime + 0.08 };
   }
 
   const audio = {
