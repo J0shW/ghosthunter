@@ -5,6 +5,7 @@
 import { G, newRunState, RUN_LENGTH, UPDATE_ORDER } from './core/game.js';
 import { loadSave, writeSave } from './core/save.js';
 import { createRenderer } from './engine/renderer.js';
+import { installToon, createLook } from './engine/look.js';
 import { createInput } from './engine/input.js';
 import { createAudio } from './audio/audio.js';
 import { createFX } from './fx/fx.js';
@@ -24,7 +25,9 @@ import './content/enemies.js';
 import './content/bosses.js';
 
 G.save = loadSave();
+installToon();
 createRenderer(document.getElementById('game'));
+createLook(G.renderer, G.scene, G.camera);
 createInput();
 createAudio();
 createFX();
@@ -36,6 +39,7 @@ createArsenal();
 createProgression();
 createDirector();
 createUI(startRun);
+G.look.applyLighting();
 
 // ---- glue between systems ------------------------------------------------
 G.events.on('enemyKilled', (e, info) => {
@@ -116,7 +120,7 @@ function frame(now) {
   if (G.player) G.cam.update(real, G.player.x, G.player.z, G.player.vx, G.player.vz);
   G.fx.update(G.state === 'play' ? G.dt : (G.state === 'over' || G.state === 'win' ? real : 0), real);
   G.ui.update(real);
-  G.renderer.render(G.scene, G.camera);
+  G.look.render();
 }
 
 function step(dt) {

@@ -44,7 +44,7 @@ for (let i = 0; i < shots; i++) {
 }
 const info = await pg.evaluate(() => {
   const G = window.__G;
-  return { state: G.state, time: G.run?.time?.toFixed(1), level: G.run?.level, kills: G.run?.kills, hp: G.player?.hp?.toFixed(0), enemies: G.enemies.list.length, shots: G.shots.list.length, pickups: G.pickups.list.length, weapons: G.arsenal.list.map((w) => w.id + w.level).join(','), calls: G.renderer.info.render.calls, threat: G.director.threat, bosses: G.enemies.bosses.map((e) => e.def.id + ':' + Math.round(e.hp)).join(','), tris: G.renderer.info.render.triangles };
+  return { state: G.state, time: G.run?.time?.toFixed(1), level: G.run?.level, kills: G.run?.kills, hp: G.player?.hp?.toFixed(0), enemies: G.enemies.list.length, shots: G.shots.list.length, pickups: G.pickups.list.length, weapons: G.arsenal.list.map((w) => w.id + w.level).join(','), calls: G.renderer.info.render.calls + ' (frame incl. post)', threat: G.director.threat, bosses: G.enemies.bosses.map((e) => e.def.id + ':' + Math.round(e.hp)).join(','), tris: G.renderer.info.render.triangles };
 });
 console.log(JSON.stringify(info));
 for (const e of [...new Set(errs)].slice(0, 20)) console.log(e);
