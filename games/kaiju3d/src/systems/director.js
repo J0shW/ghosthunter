@@ -5,8 +5,10 @@
 //   shot damage multiplier, reset(), threat (HUD label 'DEFCON 5'..'DEFCON 1',
 //   'FINAL'), phase (0..5), target (current budget), weight (alive budget),
 //   jump(seconds) (test hook: skip time, triggers the latest boss/phase),
-//   spawnBoss(poolId), event(name) (force a random event), bossQueue.
-// Emits 'waveEvent' (label) for UI banners. Bosses emit 'bossSpawned' via
+//   spawnBoss(poolId), event(name) (force a random event), bossQueue,
+//   threatJa (Japanese subtitle of threat).
+// Emits 'waveEvent' (label, { ja }) for UI banners: label is the English
+// string (as before); the second arg carries the Japanese subtitle. Bosses emit 'bossSpawned' via
 // the generic enemy system.
 import { G, RUN_LENGTH } from '../core/game.js';
 import { UNIT_INFO } from '../content/enemies.js';
@@ -16,6 +18,13 @@ import * as K from '../content/models/units/kit.js';
 const PHASE_LEN = 180;
 const MAX_ALIVE = 300;
 const LABELS = ['DEFCON 5', 'DEFCON 4', 'DEFCON 3', 'DEFCON 2', 'DEFCON 1', 'FINAL'];
+// Japanese subtitles for the broadcast UI (second waveEvent arg: { ja })
+const LABELS_JA = ['警戒レベル5', '警戒レベル4', '警戒レベル3', '警戒レベル2', '警戒レベル1', '最終局面'];
+const JA = {
+  'ALL UNITS: FALL BACK': '全部隊 撤退せよ', 'WARNING: MASSIVE SIGNAL': '警告 巨大反応接近',
+  'AIR RAID': '空襲警報', 'STRIKE WING INBOUND': '攻撃機編隊 接近中', 'CONVOY SPOTTED': '輸送隊を発見',
+  'SUPPLY DROP': '補給物資 投下', 'ELITE SQUAD': '精鋭部隊 出現', 'HOPLITE TWINS': '双子機兵',
+};
 // unit mix per phase: [id, weight]
 const MIX = [
   [['infantry', 10], ['jeep', 3]],
@@ -30,7 +39,7 @@ export function createDirector() {
   let spawnT = 0, eventT = 0, lastPhase = -1, bossesDone = new Set(), pool = [], finalState = 0, lastT = 0, raidT = 0;
 
   const d = {
-    threat: LABELS[0], phase: 0, target: 0, weight: 0, bossQueue: pool,
+    threat: LABELS[0], threatJa: LABELS_JA[0], phase: 0, target: 0, weight: 0, bossQueue: pool,
     // enemy hp multiplier over the run (also applied to bosses)
     hpScale: () => { const t = G.run?.time || 0; return 1 + t / 200 + (t / 600) ** 2; },
     dmgScale: () => 1 + (G.run?.time || 0) / 700,
@@ -38,7 +47,7 @@ export function createDirector() {
     reset() {
       spawnT = 1; eventT = 50; lastPhase = -1; bossesDone = new Set(); finalState = 0; lastT = 0; raidT = 0;
       pool.length = 0; pool.push(...G.rng.shuffle(MINI_BOSSES.slice()));
-      d.threat = LABELS[0]; d.phase = 0; d.target = 0; d.weight = 0;
+      d.threat = LABELS[0]; d.threatJa = LABELS_JA[0]; d.phase = 0; d.target = 0; d.weight = 0;
       K.reset();
       if (G.cam) G.cam.zoomTarget = 1;
     },
@@ -83,7 +92,7 @@ export function createDirector() {
       const p = G.player; if (!p) return null;
       const [x, z] = ring(p, 30, -Math.PI / 2 + rnd(-0.8, 0.8)); // north-ish: on screen soon
       const e = G.enemies.spawn(BOSS_SPAWN_ID[id] || id, x, z);
-      if (e) { emit('WARNING: ' + (id === 'twins' ? 'HOPLITE TWINS' : e.def.name)); G.fx?.shake?.(0.4); }
+      if (e) { emit('WARNING: ' + (id === 'twins' ? 'HOPLITE TWINS' : e.def.name), '警告 ' + (id === 'twins' ? JA['HOPLITE TWINS'] : e.def.ja || '')); G.fx?.shake?.(0.4); }
       return e;
     },
 
@@ -141,7 +150,7 @@ export function createDirector() {
     },
   };
 
-  function emit(label) { G.events.emit('waveEvent', label); }
+  function emit(label, ja) { G.events.emit('waveEvent', label, { ja: ja ?? JA[label] ?? '' }); }
   function rnd(a, b) { return a + (b - a) * G.rng.next(); }
   function ring(p, R, a) { return [p.x + Math.cos(a) * R, p.z + Math.sin(a) * R]; }
   // a spawn angle outside the view, biased toward where the player is heading
@@ -207,8 +216,8 @@ export function createDirector() {
   }
 
   function enterPhase(ph, prev) {
-    lastPhase = ph; d.phase = ph; d.threat = LABELS[ph];
-    if (prev >= 0 && ph < 5) { emit(LABELS[ph]); G.fx?.flash?.(0xff4020, 0.15); }
+    lastPhase = ph; d.phase = ph; d.threat = LABELS[ph]; d.threatJa = LABELS_JA[ph];
+    if (prev >= 0 && ph < 5) { emit(LABELS[ph], LABELS_JA[ph]); G.fx?.flash?.(0xff4020, 0.15); }
   }
 
   function retreat(dt) {
@@ -225,8 +234,8 @@ export function createDirector() {
   function spawnFinal() {
     const p = G.player;
     for (const b of G.enemies.bosses) if (!b.dead) G.enemies.remove(b); // leftover mini boss leaves
-    emit('FINAL');
-    d.threat = LABELS[5];
+    emit('FINAL', LABELS_JA[5]);
+    d.threat = LABELS[5]; d.threatJa = LABELS_JA[5];
     G.fx?.flash?.(0xffffff, 0.6); G.fx?.shake?.(1);
     G.enemies.spawn('omega', p.x, p.z - 14);
     if (G.cam) G.cam.zoomTarget = 1.35; // the colossus needs room

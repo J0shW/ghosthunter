@@ -1,8 +1,12 @@
 // Shared toolkit for military units and bosses. OWNER: enemies & bosses agent.
 //
 // - Geometry: build(partList) merges many primitives into ONE vertex-coloured
-//   BufferGeometry (with a per-vertex "glow" channel) so a whole unit draws in
-//   one instanced draw call. unitMaterial() / bossMaterial() understand glow.
+//   BufferGeometry (per-vertex "glow" channel + atlas tile per part, fake AO)
+//   so a whole unit draws in one instanced draw call. unitMaterial() /
+//   bossMaterial() sample the shared pixel atlas (atlas.js, NearestFilter, no
+//   mipmaps), understand glow, and give elites (red instance tint) hot accents.
+// - Enemy projectile looks (ebullet, erocket, eshell, eflame, eplasma, erail):
+//   red / orange / yellow only, unlit.
 // - Hazards: telegraphed attacks that resolve later (strike, lineStrike,
 //   ringWave, sweep, mines, later(fn)). kit.update(dt) is driven by the
 //   director every play frame; kit.reset() on new runs.
@@ -14,55 +18,120 @@ import { hurtPlayer } from '../../../core/combat.js';
 import { segDist } from '../../../core/math.js';
 import { InstancedModel } from '../../../core/instancing.js';
 import { registerLook } from '../../../entities/shots.js';
+import { atlasTexture, tileOrigin, N as ATLAS_N } from './atlas.js';
 
 // ---------------------------------------------------------------- geometry
 const GEO_CACHE = {};
+const cached = (k, f) => GEO_CACHE[k] || (GEO_CACHE[k] = f());
 export const geo = {
-  box: (w, h, d) => GEO_CACHE[`b${w},${h},${d}`] || (GEO_CACHE[`b${w},${h},${d}`] = new THREE.BoxGeometry(w, h, d)),
-  cyl: (rt, rb, h, s = 8) => GEO_CACHE[`c${rt},${rb},${h},${s}`] || (GEO_CACHE[`c${rt},${rb},${h},${s}`] = new THREE.CylinderGeometry(rt, rb, h, s)),
-  sph: (r, w = 8, h = 6) => GEO_CACHE[`s${r},${w},${h}`] || (GEO_CACHE[`s${r},${w},${h}`] = new THREE.SphereGeometry(r, w, h)),
-  cone: (r, h, s = 8) => GEO_CACHE[`k${r},${h},${s}`] || (GEO_CACHE[`k${r},${h},${s}`] = new THREE.ConeGeometry(r, h, s)),
-  ico: (r, d = 0) => GEO_CACHE[`i${r},${d}`] || (GEO_CACHE[`i${r},${d}`] = new THREE.IcosahedronGeometry(r, d)),
-  oct: (r) => GEO_CACHE[`o${r}`] || (GEO_CACHE[`o${r}`] = new THREE.OctahedronGeometry(r, 0)),
-  tor: (r, t, rs = 6, ts = 12) => GEO_CACHE[`t${r},${t},${rs},${ts}`] || (GEO_CACHE[`t${r},${t},${rs},${ts}`] = new THREE.TorusGeometry(r, t, rs, ts)),
+  box: (w, h, d) => cached(`b${w},${h},${d}`, () => new THREE.BoxGeometry(w, h, d)),
+  cyl: (rt, rb, h, s = 8) => cached(`c${rt},${rb},${h},${s}`, () => new THREE.CylinderGeometry(rt, rb, h, s)),
+  sph: (r, w = 8, h = 6) => cached(`s${r},${w},${h}`, () => new THREE.SphereGeometry(r, w, h)),
+  cone: (r, h, s = 8) => cached(`k${r},${h},${s}`, () => new THREE.ConeGeometry(r, h, s)),
+  ico: (r, d = 0) => cached(`i${r},${d}`, () => new THREE.IcosahedronGeometry(r, d)),
+  oct: (r) => cached(`o${r}`, () => new THREE.OctahedronGeometry(r, 0)),
+  tor: (r, t, rs = 6, ts = 12) => cached(`t${r},${t},${rs},${ts}`, () => new THREE.TorusGeometry(r, t, rs, ts)),
+  plane: (w, h) => cached(`p${w},${h}`, () => new THREE.PlaneGeometry(w, h)),
+  // wedge: a box whose top face is shorter at the front (+X): sloped glacis / turret
+  wedge: (w, h, d, top = 0.5, topD = 1) => cached(`w${w},${h},${d},${top},${topD}`, () => {
+    const g = new THREE.BoxGeometry(w, h, d), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, (p.getX(i) + w / 2) * top - w / 2); p.setZ(i, p.getZ(i) * topD); }
+    g.computeVertexNormals();
+    return g;
+  }),
 };
 
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _eu = new THREE.Euler();
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _col = new THREE.Color();
 
-// part: [geometry, color, pos?, rot?, scale?, glow?]  (glow 0..2: emissive strength)
-export function build(parts) {
-  const list = parts.filter(Boolean).map(([g, c, p, r, s, glow]) => {
+// part: [geometry, color, pos?, rot?, scale?, glow?, tex?]
+//   glow 0..2: emissive strength (unlit-looking accents: eyes, lamps, cores)
+//   tex: atlas tile name, or { t: name | [px,nx,py,ny,pz,nz] (boxes), ts: metres per tile repeat, rep: [u,v] }
+//   color null = white (for colour tiles). Default tile: 'plain' ('flat' on glowing parts).
+// opts: { ao: true } darkens vertex colour toward the bottom of the merged model (fake AO).
+export function build(parts, opts = {}) {
+  const list = parts.filter(Boolean).map(([g, c, p, r, s, glow, tex]) => {
     const out = (g.index ? g.toNonIndexed() : g.clone());
-    for (const k of Object.keys(out.attributes)) if (k !== 'position' && k !== 'normal') out.deleteAttribute(k);
-    _m4.compose(_v1.set(...(p || [0, 0, 0])), _q.setFromEuler(_eu.set(...(r || [0, 0, 0]))),
-      _v2.set(...(typeof s === 'number' ? [s, s, s] : (s || [1, 1, 1]))));
+    for (const k of Object.keys(out.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') out.deleteAttribute(k);
+    const sc = typeof s === 'number' ? [s, s, s] : (s || [1, 1, 1]);
+    _m4.compose(_v1.set(...(p || [0, 0, 0])), _q.setFromEuler(_eu.set(...(r || [0, 0, 0]))), _v2.set(...sc));
     out.applyMatrix4(_m4);
     const n = out.attributes.position.count;
-    const col = new Float32Array(n * 3), gl = new Float32Array(n);
-    _col.set(c);
-    for (let i = 0; i < n; i++) { col[i * 3] = _col.r; col[i * 3 + 1] = _col.g; col[i * 3 + 2] = _col.b; gl[i] = glow || 0; }
+    const col = new Float32Array(n * 3), gl = new Float32Array(n), to = new Float32Array(n * 2);
+    _col.set(c ?? 0xffffff);
+    const T = typeof tex === 'string' || Array.isArray(tex) ? { t: tex } : (tex || {});
+    const names = T.t || (glow ? 'flat' : 'plain');
+    const uv = out.attributes.uv;
+    const prm = g.parameters || {};
+    const isBox = g.type === 'BoxGeometry' && prm.width !== undefined;
+    for (let i = 0; i < n; i++) {
+      col[i * 3] = _col.r; col[i * 3 + 1] = _col.g; col[i * 3 + 2] = _col.b; gl[i] = glow || 0;
+      const face = Math.floor(i / 6);
+      const [tu, tv] = tileOrigin(Array.isArray(names) ? (names[face] ?? names[0]) : names);
+      to[i * 2] = tu; to[i * 2 + 1] = tv;
+      if (!uv) continue;
+      let ru = 1, rv = 1;
+      if (T.rep) { ru = T.rep[0]; rv = T.rep[1]; }
+      else if (T.ts && isBox) {
+        const W = prm.width * sc[0], H = prm.height * sc[1], D = prm.depth * sc[2];
+        const [a, b] = face < 2 ? [D, H] : face < 4 ? [W, D] : [W, H];
+        ru = Math.max(1, Math.round(a / T.ts)); rv = Math.max(1, Math.round(b / T.ts));
+      } else if (T.ts) { ru = rv = Math.max(1, Math.round(Math.max(...sc) / T.ts)); }
+      uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);
+    }
+    if (!uv) out.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
     out.setAttribute('glow', new THREE.BufferAttribute(gl, 1));
+    out.setAttribute('tileO', new THREE.BufferAttribute(to, 2));
     return out;
   });
   const m = mergeGeometries(list);
   for (const g of list) g.dispose();
+  if (opts.ao !== false) fakeAO(m, opts.aoMin ?? 0.6);
   m.computeBoundingSphere();
   return m;
 }
+// vertex-colour fake AO: darker toward the bottom and on down-facing faces (not on glowing parts)
+function fakeAO(m, kMin) {
+  const p = m.attributes.position, nrm = m.attributes.normal, c = m.attributes.color, gl = m.attributes.glow;
+  m.computeBoundingBox();
+  const y0 = m.boundingBox.min.y, H = Math.max(0.01, m.boundingBox.max.y - y0);
+  for (let i = 0; i < p.count; i++) {
+    if (gl.getX(i) > 0) continue;
+    const t = Math.min(1, (p.getY(i) - y0) / (H * 0.7));
+    let k = kMin + (1 - kMin) * t * t * (3 - 2 * t);
+    if (nrm.getY(i) < -0.5) k *= 0.7;
+    c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k);
+  }
+}
 
+// The unit shader: Lambert + flat shading + vertex colour, sampling the shared atlas with
+// per-vertex tile origins (tiles repeat via fract), per-vertex glow, and an elite tell:
+// instances tinted red by the enemy system (elite) get red-hot accents.
+// UNIT_LIFT: a little self-illumination so olive drab still reads on night asphalt
+const UNIT_LIFT = '0.2';
 function glowPatch(shader) {
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
+    .replace('#include <common>', '#include <common>\nattribute float glow;\nattribute vec2 tileO;\nvarying float vGlow;\nvarying vec2 vTileO;\nvarying float vElite;')
+    .replace('#include <begin_vertex>', `#include <begin_vertex>
+vGlow = glow; vTileO = tileO;
+#ifdef USE_INSTANCING_COLOR
+vElite = clamp((instanceColor.r - instanceColor.g) * 2.5, 0.0, 1.0);
+#else
+vElite = 0.0;
+#endif`);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vGlow;')
-    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vGlow;');
+    .replace('#include <common>', '#include <common>\n#define UNIT_LIFT ' + UNIT_LIFT + '\nvarying float vGlow;\nvarying vec2 vTileO;\nvarying float vElite;')
+    .replace('#include <map_fragment>', `#ifdef USE_MAP
+vec2 tuv = (vTileO + clamp(fract(vMapUv), 0.03, 0.97)) / ${ATLAS_N.toFixed(1)};
+diffuseColor *= texture2D(map, tuv);
+#endif`)
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * (vGlow + UNIT_LIFT) + vElite * vec3(0.9, 0.12, 0.03) * (0.12 + vGlow * 0.6);');
 }
 export function makeGlowMaterial(opts = {}) {
-  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true, emissive: 0x000000, ...opts });
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true, emissive: 0x000000, map: atlasTexture(), ...opts });
   m.onBeforeCompile = glowPatch;
+  m.customProgramCacheKey = () => 'jdc-unit';
   return m;
 }
 let _unitMat = null;
@@ -78,22 +147,34 @@ export function mesh(parts, mat, pos, parent) {
 }
 
 // ---------------------------------------------------------------- palette
+// Japan Defense Corps (ART_DIRECTION.md): olive drab, khaki, white numbers, our red roundel.
 export const C = {
-  olive: 0x6b7d45, oliveD: 0x3f4a2a, khaki: 0xa89668, sand: 0xc2a36b, steel: 0x7d8796, steelD: 0x464d58,
-  navy: 0x3b4a6b, black: 0x1d2026, skin: 0xd9a77c, white: 0xe8e8e0, red: 0xd03a2a, orange: 0xff7a20,
-  glowR: 0xff3a20, glowA: 0xffb030, glowC: 0x40e0ff, glowG: 0x60ff70, glowP: 0xd060ff, hazard: 0xe8c020,
+  olive: 0x5b6237, oliveL: 0x6f7745, oliveD: 0x3c4226, khaki: 0xa89a6a, sand: 0xb8a77a, steel: 0x7c838c, steelD: 0x4c525b,
+  navy: 0x2c3448, black: 0x1d2026, skin: 0xd9a77c, white: 0xeeebdf, red: 0xc8281e, orange: 0xff7a20,
+  glowR: 0xff3a20, glowA: 0xffae42, glowC: 0x40e0ff, glowG: 0x60ff70, glowP: 0xd060ff, hazard: 0xffd400,
 };
 
 // ---------------------------------------------------------------- shot looks
-const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-registerLook('ebullet', [{ geo: new THREE.BoxGeometry(0.8, 0.22, 0.22), material: bulletMat, color: 0xff6a3a }], 500);
+// Enemy fire is red / orange / yellow only (readability rule), unlit, chunky.
+const shotMat = (opacity = 1) => new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: opacity < 1, opacity, fog: false });
+const bulletMat = shotMat();
+registerLook('ebullet', [
+  { geo: new THREE.BoxGeometry(0.9, 0.2, 0.2), material: bulletMat, color: 0xff9a30 },
+  { geo: new THREE.BoxGeometry(0.3, 0.3, 0.3), material: bulletMat, color: 0xffe0a0, pos: [0.35, 0, 0] },
+], 500);
 registerLook('erocket', [
-  { geo: build([[geo.cyl(0.16, 0.16, 1.1, 6), C.steel, [0, 0, 0], [0, 0, Math.PI / 2]], [geo.cone(0.18, 0.4, 6), C.red, [0.72, 0, 0], [0, 0, -Math.PI / 2]], [geo.cone(0.2, 0.6, 6), C.glowA, [-0.8, 0, 0], [0, 0, Math.PI / 2], 1, 2]]), material: unitMaterial(), color: 0xffffff },
+  { geo: build([[geo.cyl(0.17, 0.17, 1.1, 5), C.olive, [0, 0, 0], [0, 0, Math.PI / 2]], [geo.cone(0.19, 0.42, 5), C.red, [0.74, 0, 0], [0, 0, -Math.PI / 2]], [geo.box(0.36, 0.05, 0.5), C.oliveD, [-0.4, 0, 0]], [geo.cone(0.24, 0.75, 5), C.glowA, [-0.88, 0, 0], [0, 0, Math.PI / 2], 1, 2.2]], { ao: false }), material: unitMaterial(), color: 0xffffff },
 ], 120);
-registerLook('eshell', [{ geo: new THREE.SphereGeometry(0.42, 6, 4), material: bulletMat, color: 0xffa040 }], 200);
-registerLook('eflame', [{ geo: new THREE.IcosahedronGeometry(0.55, 0), material: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }), color: 0xff8a20 }], 300);
-registerLook('eplasma', [{ geo: new THREE.IcosahedronGeometry(0.6, 0), material: bulletMat, color: 0xff40c0 }], 300);
-registerLook('erail', [{ geo: new THREE.BoxGeometry(2.4, 0.3, 0.3), material: bulletMat, color: 0x80f0ff }], 60);
+registerLook('eshell', [
+  { geo: new THREE.OctahedronGeometry(0.46, 0), material: bulletMat, color: 0xffa040 },
+  { geo: new THREE.BoxGeometry(0.9, 0.16, 0.16), material: bulletMat, color: 0xff5020, pos: [-0.5, 0, 0] },
+], 200);
+registerLook('eflame', [{ geo: new THREE.IcosahedronGeometry(0.55, 0), material: shotMat(0.85), color: 0xff8a20 }], 300);
+registerLook('eplasma', [
+  { geo: new THREE.OctahedronGeometry(0.62, 0), material: bulletMat, color: 0xff3a1a },
+  { geo: new THREE.OctahedronGeometry(0.5, 0), material: bulletMat, color: 0xffd060, rot: [0, Math.PI / 4, 0], scale: [1.5, 0.55, 1.5] },
+], 300);
+registerLook('erail', [{ geo: new THREE.BoxGeometry(2.6, 0.32, 0.32), material: bulletMat, color: 0xfff080 }], 60);
 
 // ---------------------------------------------------------------- scaling
 export const dmg = (x) => x * (G.director?.dmgScale?.() || 1);
@@ -130,7 +211,7 @@ export function lob(x, z, tx, tz, T, r, damage, o = {}) {
 // ---------------------------------------------------------------- hazards
 const hz = []; // active hazards
 let mineModel = null;
-const mineParts = () => [{ geo: build([[geo.cyl(0.6, 0.7, 0.3, 8), C.steelD], [geo.sph(0.22, 6, 4), C.glowR, [0, 0.25, 0], 0, 1, 2]]), material: unitMaterial(), color: 0xffffff }];
+const mineParts = () => [{ geo: build([[geo.cyl(0.6, 0.72, 0.3, 6), null, [0, 0, 0], 0, 1, 0, 'hazard'], [geo.cyl(0.3, 0.36, 0.14, 6), C.steelD, [0, 0.2, 0]], [geo.box(0.26, 0.2, 0.26), C.glowR, [0, 0.32, 0], 0, 1, 2, 'visorR']], { ao: false }), material: unitMaterial(), color: 0xffffff }];
 
 function push(h) { hz.push(h); return h; }
 export function later(delay, fn) { return push({ type: 'fn', t: delay, fn }); }
@@ -155,7 +236,7 @@ export function sweep(src, a0, a1, len, w, damage, dur, o = {}) {
   return push({ type: 'sweep', t: dur, dur, src, a0, a1, len, w, damage: dmg(damage), fxT: 0, o });
 }
 // beam between two live entities for dur seconds (twin bosses)
-export function tether(a, b, w, damage, dur, color = 0xff40c0) {
+export function tether(a, b, w, damage, dur, color = 0xff7a20) {
   return push({ type: 'tether', t: dur, a, b, w, damage: dmg(damage), fxT: 0, color });
 }
 // proximity mine at (x,z), arms after armT

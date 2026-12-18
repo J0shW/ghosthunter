@@ -21,6 +21,8 @@ export const BOSS_SPAWN_ID = { twins: 'twin_lance' };
 const rnd = (a, b) => a + (b - a) * G.rng.next();
 const alive = (e) => e && !e.dead && G.player && !G.player.dead;
 const ratio = (e) => e.hp / e.maxHp;
+// PS1-style stepped animation: walk cycles snap to 8 key poses per stride
+const stepA = (a) => Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
 
 // ---------------------------------------------------------------- brain
 // attacks: { name: { w, busy, cd, run(e), ok?(e, dist) } }, phases: [[names], [names], ...]
@@ -50,12 +52,12 @@ function bossInit(e) {
   G.fx?.flash?.(0xff3020, 0.25);
   G.fx?.shake?.(0.5);
 }
-function phaseFx(e, txt) {
+function phaseFx(e, txt, ja) {
   G.fx?.text?.(e.x, 9, e.z, txt, 0xff5040);
   G.fx?.flash?.(0xff2010, 0.3);
   G.fx?.shake?.(0.6);
   G.fx?.ring?.(e.x, e.z, 12, 0xff4020, 0.5);
-  G.events.emit('waveEvent', txt);
+  G.events.emit('waveEvent', txt, { ja: ja || '' });
 }
 // approach / keep a distance band
 function band(e, rMin, rMax, strafe = 0.4) {
@@ -116,12 +118,12 @@ function bigWalkerPlow(e, dmg = 25) { if (G.frame % 10 === 0) K.plow(e, e.r + 1,
 
 // ================================================================ SIEGE CRAWLER
 const crawler = registerEnemy({
-  id: 'crawler', name: 'SIEGE CRAWLER', boss: true, hp: 1400, speed: 2.3, r: 4.2, mass: 30, damage: 18, contactCooldown: 1, xp: 80, score: 3000,
+  id: 'crawler', name: 'SIEGE CRAWLER', ja: '攻城戦車', boss: true, hp: 1400, speed: 2.3, r: 4.2, mass: 30, damage: 18, contactCooldown: 1, xp: 80, score: 3000,
   build(e) { const m = BM.crawlerMesh(); e.data.m = m; return m.root; },
   init(e) { bossInit(e); e.armor = 0.1; },
   phaseAt: [0.5],
   phases: [['barrage', 'mines', 'charge'], ['barrage', 'mines', 'charge', 'spin']],
-  onPhase(e) { phaseFx(e, 'SIEGE CRAWLER: OVERDRIVE'); e.data.rage = 0.7; e.data.rageSpeed = 1.3; e.speedMul = 1.3; },
+  onPhase(e) { phaseFx(e, 'SIEGE CRAWLER: OVERDRIVE', '攻城戦車 オーバードライブ'); e.data.rage = 0.7; e.data.rageSpeed = 1.3; e.speedMul = 1.3; },
   attacks: {
     barrage: { w: 3, busy: 1.4, cd: 2.6, run(e) { e.data.recoil = 1; barrage(e, e.data.phase ? 10 : 6, 9, { r: 3.2, dmg: 16, y: 5 }); } },
     mines: { w: 2, busy: 1.2, cd: 3, run(e) {
@@ -160,12 +162,12 @@ const crawler = registerEnemy({
 
 // ================================================================ SKY FORTRESS
 const fortress = registerEnemy({
-  id: 'fortress', name: 'SKY FORTRESS', boss: true, air: true, height: 11, hp: 1300, speed: 3.4, r: 4.8, mass: 30, damage: 0, xp: 80, score: 3000,
+  id: 'fortress', name: 'SKY FORTRESS', ja: '空中要塞', boss: true, air: true, height: 11, hp: 1300, speed: 3.4, r: 4.8, mass: 30, damage: 0, xp: 80, score: 3000,
   build(e) { const m = BM.fortressMesh(); e.data.m = m; return m.root; },
   init(e) { bossInit(e); },
   phaseAt: [0.5],
   phases: [['drones', 'carpet', 'flak'], ['drones', 'carpet2', 'flak', 'rain']],
-  onPhase(e) { phaseFx(e, 'SKY FORTRESS: ALL BAYS OPEN'); e.data.rage = 0.75; },
+  onPhase(e) { phaseFx(e, 'SKY FORTRESS: ALL BAYS OPEN', '空中要塞 全格納庫開放'); e.data.rage = 0.75; },
   attacks: {
     drones: { w: 2, busy: 1.0, cd: 3, ok: () => G.enemies.count() < 280, run(e) {
       const n = e.data.phase ? 10 : 6;
@@ -219,9 +221,9 @@ function twinCommon(e, def, dt) {
 function twinAnimate(e, dt) {
   const m = e.data.m, sp = Math.hypot(e.vx, e.vz);
   e.data.walk = (e.data.walk || 0) + dt * sp * 1.4;
-  const s = Math.sin(e.data.walk) * Math.min(0.6, sp * 0.15);
+  const s = Math.sin(stepA(e.data.walk)) * Math.min(0.6, sp * 0.15);
   m.legs[0].rotation.z = s; m.legs[1].rotation.z = -s;
-  m.hip.position.y = 4.6 + Math.abs(Math.cos(e.data.walk)) * 0.2;
+  m.hip.position.y = 4.6 + Math.abs(Math.cos(stepA(e.data.walk))) * 0.2;
   m.arms[0].rotation.z = -s * 0.7; m.arms[1].rotation.z = s * 0.7;
   if (G.player) turnToward(m.torso, relYaw(e), 3, dt);
   if (e.data.windup > 0) { e.data.windup -= dt; m.arms[0].rotation.z = 1.2; m.arms[1].rotation.z = 1.2; }
@@ -231,19 +233,19 @@ function twinDeath(e) {
   if (partner && !partner.dead) {
     K.bossDeath(e, { r: 3, n: 5, noChest: true, text: 'ONE DOWN', gold: 4, xp: 40 });
     partner.data.rage = 0.6; partner.data.rageSpeed = 1.4; partner.speedMul = 1.4;
-    phaseFx(partner, partner.def.name + ': ENRAGED');
+    phaseFx(partner, partner.def.name + ': ENRAGED', (partner.def.ja || '') + ' 激昂');
   } else K.bossDeath(e, { r: 5, text: 'TWINS DESTROYED' });
 }
 const tether = { w: 2, busy: 1.0, cd: 4, ok: (e) => e.data.partner && !e.data.partner.dead && e.data.partner.data.tetherT <= 0, run(e) {
   const a = e, b = e.data.partner;
   a.data.tetherT = b.data.tetherT = 4;
-  G.fx?.text?.(e.x, 7, e.z, 'LINK', 0xff40c0);
+  G.fx?.text?.(e.x, 7, e.z, 'LINK', 0xff7a20);
   // warn: a flickering line between the two for 1 s, then the live beam for 2.2 s
-  for (let i = 0; i < 5; i++) K.later(i * 0.2, () => { if (!a.dead && !b.dead) G.fx?.telegraphLine?.(a.x, a.z, b.x, b.z, 1.2, 0.22, 0xff40c0); });
+  for (let i = 0; i < 5; i++) K.later(i * 0.2, () => { if (!a.dead && !b.dead) G.fx?.telegraphLine?.(a.x, a.z, b.x, b.z, 1.2, 0.22, 0xff7a20); });
   K.later(1.0, () => { if (!a.dead && !b.dead) K.tether(a, b, 1.1, 14, 2.2); });
 } };
 const twinLance = registerEnemy({
-  id: 'twin_lance', name: 'HOPLITE LANCE', boss: true, hp: 800, speed: 3.6, r: 2.6, mass: 25, damage: 16, contactCooldown: 0.8, xp: 50, score: 2000,
+  id: 'twin_lance', name: 'HOPLITE LANCE', ja: '双子機兵・槍', boss: true, hp: 800, speed: 3.6, r: 2.6, mass: 25, damage: 16, contactCooldown: 0.8, xp: 50, score: 2000,
   build(e) { const m = BM.hopliteMesh('lance'); e.data.m = m; return m.root; },
   init(e, o) {
     bossInit(e); e.data.tetherT = 3;
@@ -254,16 +256,16 @@ const twinLance = registerEnemy({
   },
   phaseAt: [0.5],
   phases: [['slash', 'lance', 'tether'], ['slash', 'lance', 'tether', 'fan']],
-  onPhase(e) { e.data.rage = Math.min(e.data.rage, 0.8); G.fx?.text?.(e.x, 8, e.z, 'LANCE: OVERCLOCK', 0x40e0ff); },
+  onPhase(e) { e.data.rage = Math.min(e.data.rage, 0.8); G.fx?.text?.(e.x, 8, e.z, 'LANCE: OVERCLOCK', 0xffd400); },
   attacks: {
     slash: { w: 3, busy: 1.6, cd: 2.2, ok: (e, l) => l < 26, run(e) { e.data.windup = 0.7; dash(e, 24, 2.6, 0.7, 6, 0.6); } },
     lance: { w: 3, busy: 1.1, cd: 2.4, run(e) {
       const [dx, dz] = K.dirP(e); e.data.windup = 0.8;
-      K.lineStrike(e.x, e.z, e.x + dx * 36, e.z + dz * 36, 1.3, 18, 0.8, { color: 0x40c0ff, beamColor: 0x60e0ff });
+      K.lineStrike(e.x, e.z, e.x + dx * 36, e.z + dz * 36, 1.3, 18, 0.8, { color: 0xffc020, beamColor: 0xfff080 });
     } },
     fan: { w: 2, busy: 1.3, cd: 2.8, run(e) {
       const a0 = K.angP(e); e.data.windup = 0.9;
-      for (let i = -2; i <= 2; i++) { const a = a0 + i * 0.35; K.lineStrike(e.x, e.z, e.x + Math.cos(a) * 30, e.z + Math.sin(a) * 30, 1.0, 14, 0.9, { color: 0x40c0ff, beamColor: 0x60e0ff }); }
+      for (let i = -2; i <= 2; i++) { const a = a0 + i * 0.35; K.lineStrike(e.x, e.z, e.x + Math.cos(a) * 30, e.z + Math.sin(a) * 30, 1.0, 14, 0.9, { color: 0xffc020, beamColor: 0xfff080 }); }
     } },
     tether,
   },
@@ -273,7 +275,7 @@ const twinLance = registerEnemy({
   dispose: K.disposeMesh,
 });
 const twinMortar = registerEnemy({
-  id: 'twin_mortar', name: 'HOPLITE MORTAR', boss: true, hp: 800, speed: 3.2, r: 2.6, mass: 25, damage: 16, contactCooldown: 0.8, xp: 50, score: 2000,
+  id: 'twin_mortar', name: 'HOPLITE MORTAR', ja: '双子機兵・迫撃', boss: true, hp: 800, speed: 3.2, r: 2.6, mass: 25, damage: 16, contactCooldown: 0.8, xp: 50, score: 2000,
   build(e) { const m = BM.hopliteMesh('mortar'); e.data.m = m; return m.root; },
   init(e) { bossInit(e); e.data.tetherT = 3; e.data.cd = 2; },
   phaseAt: [0.5],
@@ -301,24 +303,24 @@ const twinMortar = registerEnemy({
 
 // ================================================================ RAILGUN WALKER
 const railgun = registerEnemy({
-  id: 'railgun', name: 'RAILGUN WALKER', boss: true, hp: 1300, speed: 2.6, r: 3.2, mass: 30, damage: 15, contactCooldown: 1, xp: 80, score: 3000,
+  id: 'railgun', name: 'RAILGUN WALKER', ja: '電磁砲歩行機', boss: true, hp: 1300, speed: 2.6, r: 3.2, mass: 30, damage: 15, contactCooldown: 1, xp: 80, score: 3000,
   build(e) { const m = BM.railMesh(); e.data.m = m; return m.root; },
   init(e) { bossInit(e); e.data.charge = 0; },
   phaseAt: [0.5],
   phases: [['rail', 'rail', 'coil', 'quake'], ['fan', 'rail', 'coil', 'quake', 'snipe']],
-  onPhase(e) { phaseFx(e, 'RAILGUN: CAPACITORS OVERLOADED'); e.data.rage = 0.75; },
+  onPhase(e) { phaseFx(e, 'RAILGUN: CAPACITORS OVERLOADED', '電磁砲 過充電'); e.data.rage = 0.75; },
   attacks: {
     rail: { w: 3, busy: 1.6, cd: 2.2, run(e) {
       const [dx, dz] = K.dirP(e); e.data.charge = 1.1; e.data.aimA = Math.atan2(dz, dx);
-      K.lineStrike(e.x, e.z, e.x + dx * 75, e.z + dz * 75, 1.7, 26, 1.1, { color: 0x40e0ff, beamColor: 0x80f0ff, y: 7 });
-      K.later(1.1, () => { G.fx?.shake?.(0.4); G.fx?.flash?.(0x80f0ff, 0.15); });
+      K.lineStrike(e.x, e.z, e.x + dx * 75, e.z + dz * 75, 1.7, 26, 1.1, { color: 0xffd400, beamColor: 0xfff080, y: 7 });
+      K.later(1.1, () => { G.fx?.shake?.(0.4); G.fx?.flash?.(0xfff080, 0.15); });
     } },
     fan: { w: 3, busy: 1.8, cd: 2.6, run(e) {
       const a0 = K.angP(e); e.data.charge = 1.2; e.data.aimA = a0;
-      for (let i = -1; i <= 1; i++) { const a = a0 + i * 0.42; K.lineStrike(e.x, e.z, e.x + Math.cos(a) * 70, e.z + Math.sin(a) * 70, 1.5, 22, 1.2 + Math.abs(i) * 0.25, { color: 0x40e0ff, beamColor: 0x80f0ff, y: 7 }); }
+      for (let i = -1; i <= 1; i++) { const a = a0 + i * 0.42; K.lineStrike(e.x, e.z, e.x + Math.cos(a) * 70, e.z + Math.sin(a) * 70, 1.5, 22, 1.2 + Math.abs(i) * 0.25, { color: 0xffd400, beamColor: 0xfff080, y: 7 }); }
     } },
     coil: { w: 2, busy: 1.5, cd: 2.4, run(e) {
-      G.fx?.telegraph?.(e.x, e.z, 5, 0.6, 0x40e0ff);
+      G.fx?.telegraph?.(e.x, e.z, 5, 0.6, 0xffa020);
       for (let w = 0; w < 2; w++) K.later(0.6 + w * 0.45, () => alive(e) && K.bulletRing(e, 20, { speed: 9, damage: 6, look: 'eplasma', angle: w * 0.16, y: 6, r: 0.6, blocked: false, life: 4 }));
     } },
     quake: { w: 3, busy: 1.4, cd: 2.5, ok: (e, l) => l < 9, run(e) {
@@ -329,7 +331,7 @@ const railgun = registerEnemy({
       for (let i = 0; i < 3; i++) K.later(i * 0.6, () => {
         if (!alive(e)) return;
         const [dx, dz] = K.dirP(e); e.data.aimA = Math.atan2(dz, dx); e.data.charge = 0.7;
-        K.lineStrike(e.x, e.z, e.x + dx * 70, e.z + dz * 70, 1.1, 16, 0.7, { color: 0x40e0ff, beamColor: 0x80f0ff, y: 7 });
+        K.lineStrike(e.x, e.z, e.x + dx * 70, e.z + dz * 70, 1.1, 16, 0.7, { color: 0xffd400, beamColor: 0xfff080, y: 7 });
       });
     } },
   },
@@ -343,10 +345,10 @@ const railgun = registerEnemy({
   animate(e, dt) {
     const m = e.data.m, d = e.data, sp = Math.hypot(e.vx, e.vz);
     d.walk = (d.walk || 0) + dt * sp * 1.2;
-    const s = Math.sin(d.walk) * Math.min(0.5, sp * 0.18);
+    const s = Math.sin(stepA(d.walk)) * Math.min(0.5, sp * 0.18);
     m.legs[0].thigh.rotation.z = s; m.legs[1].thigh.rotation.z = -s;
     m.legs[0].shin.rotation.z = Math.max(0, -s) * 0.8; m.legs[1].shin.rotation.z = Math.max(0, s) * 0.8;
-    m.hip.position.y = 6.4 + Math.abs(Math.cos(d.walk)) * 0.25 * Math.min(1, sp);
+    m.hip.position.y = 6.4 + Math.abs(Math.cos(stepA(d.walk))) * 0.25 * Math.min(1, sp);
     d.charge = Math.max(0, d.charge - dt);
     m.gun.rotation.z = d.charge > 0 ? 0.05 : Math.sin(e.t) * 0.05;
     m.gun.position.x = d.charge > 0 ? -0.3 + Math.sin(e.t * 60) * 0.05 : 0;
@@ -359,12 +361,12 @@ const railgun = registerEnemy({
 // surfaces to fight, dives (moved far away so nothing can hit it), then
 // erupts under the player after a warning ring.
 const wyrm = registerEnemy({
-  id: 'wyrm', name: 'DRILL WYRM', boss: true, hp: 1300, speed: 4.2, r: 3.2, mass: 30, damage: 16, contactCooldown: 0.8, xp: 80, score: 3000,
+  id: 'wyrm', name: 'DRILL WYRM', ja: '掘削竜', boss: true, hp: 1300, speed: 4.2, r: 3.2, mass: 30, damage: 16, contactCooldown: 0.8, xp: 80, score: 3000,
   build(e) { const m = BM.wyrmMesh(); e.data.m = m; return m.root; },
   init(e) { bossInit(e); const d = e.data; d.st = 'surface'; d.stT = 5; d.hist = []; d.sink = 0; d.erupts = 0; },
   phaseAt: [0.5],
   phases: [['spray', 'drill'], ['spray', 'drill', 'spikes']],
-  onPhase(e) { phaseFx(e, 'DRILL WYRM: FRENZY'); e.data.rage = 0.7; },
+  onPhase(e) { phaseFx(e, 'DRILL WYRM: FRENZY', '掘削竜 暴走'); e.data.rage = 0.7; },
   attacks: {
     spray: { w: 2, busy: 1.2, cd: 2.2, run(e) { barrage(e, e.data.phase ? 9 : 6, 10, { look: 'rock', T: 1.1, dmg: 13, r: 2.6, y: 3 }); } },
     drill: { w: 2, busy: 1.8, cd: 2.4, ok: (e, l) => l < 30, run(e) { dash(e, 30, 3.2, 0.8, 4, 1.0); } },
@@ -435,7 +437,7 @@ const wyrm = registerEnemy({
 
 // ================================================================ OMEGA COLOSSUS (final)
 registerEnemy({
-  id: 'omega_gen', name: 'Shield Generator', hp: 420, speed: 0, r: 2.0, mass: 999, damage: 0, xp: 15, capacity: 8, score: 500,
+  id: 'omega_gen', name: 'Shield Generator', ja: 'シールド発生装置', hp: 420, speed: 0, r: 2.0, mass: 999, damage: 0, xp: 15, capacity: 8, score: 500,
   parts: [{ geo: GEO.generator, material: K.unitMaterial(), color: 0xffffff }],
   think(e) { e.wantX = 0; e.wantZ = 0; e.kx = 0; e.kz = 0; },
   onDeath(e) {
@@ -445,14 +447,14 @@ registerEnemy({
 });
 
 const omega = registerEnemy({
-  id: 'omega', name: 'OMEGA COLOSSUS', boss: true, final: true, hp: 5000, speed: 1.8, r: 5, mass: 200, damage: 25, contactCooldown: 1, xp: 300, score: 50000,
+  id: 'omega', name: 'OMEGA COLOSSUS', ja: '決戦巨神オメガ', boss: true, final: true, hp: 5000, speed: 1.8, r: 5, mass: 200, damage: 25, contactCooldown: 1, xp: 300, score: 50000,
   build(e) { const m = BM.omegaMesh(); m.root.scale.setScalar(0.8); e.data.m = m; return m.root; },
   init(e) {
     const d = e.data;
     d.phase = 0; d.busy = 0; d.cd = 1.5; d.rage = 1; d.st = 'intro'; d.stT = 3.2; d.gens = 0; d.shield = false;
     e.y = 45;
     G.fx?.flash?.(0xffffff, 0.5); G.fx?.shake?.(0.6);
-    G.events.emit('waveEvent', 'OMEGA COLOSSUS');
+    G.events.emit('waveEvent', 'OMEGA COLOSSUS', { ja: '決戦巨神オメガ 出現' });
     G.fx?.telegraph?.(e.x, e.z, 18, 3.2, 0xff2020);
     if (G.run) G.run.finalBoss = true;
   },
@@ -466,7 +468,7 @@ const omega = registerEnemy({
     const d = e.data;
     if (ph === 1) { // shield phase: generators must die
       d.shield = true; d.gens = 4; d.rage = 1.2;
-      phaseFx(e, 'OMEGA SHIELD UP: DESTROY THE GENERATORS');
+      phaseFx(e, 'OMEGA SHIELD UP: DESTROY THE GENERATORS', 'シールド展開 発生装置を破壊せよ');
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
         const g = G.enemies.spawn('omega_gen', e.x + Math.cos(a) * 20, e.z + Math.sin(a) * 20, { hpMul: 0.5 });
@@ -474,7 +476,7 @@ const omega = registerEnemy({
       }
     } else if (ph === 2) {
       d.rage = 0.6; e.speedMul = 1.4;
-      phaseFx(e, 'OMEGA COLOSSUS: LIMITER RELEASED');
+      phaseFx(e, 'OMEGA COLOSSUS: LIMITER RELEASED', 'リミッター解除');
       d.m.root.traverse((o) => { if (o.material?.emissive) { o.userData.baseEmissive = 0x400808; o.material.emissive.setHex(0x400808); } });
     }
   },
@@ -523,7 +525,7 @@ const omega = registerEnemy({
     if (d.shield) {
       if (d.gens <= 0) {
         d.shield = false; e.status.stun = 3; d.busy = 0; d.cd = 3.5;
-        phaseFx(e, 'SHIELD DOWN: OMEGA STAGGERED');
+        phaseFx(e, 'SHIELD DOWN: OMEGA STAGGERED', 'シールド消失 オメガ停止');
       } else if (G.frame % 12 === 0 && d.genList) {
         for (const g of d.genList) if (!g.dead) G.fx?.beam?.(g.x, 5.8, g.z, e.x, 9, e.z, 0x40e0ff, 0.5, 0.22);
       }
@@ -544,19 +546,19 @@ const omega = registerEnemy({
   animate(e, dt) {
     const m = e.data.m, d = e.data, sp = Math.hypot(e.vx, e.vz);
     d.walk = (d.walk || 0) + dt * sp * 0.9;
-    const s = Math.sin(d.walk) * Math.min(0.4, sp * 0.2);
+    const s = Math.sin(stepA(d.walk)) * Math.min(0.4, sp * 0.2);
     m.legs[0].thigh.rotation.z = s; m.legs[1].thigh.rotation.z = -s;
     m.legs[0].shin.rotation.z = Math.max(0, -s) * 0.9; m.legs[1].shin.rotation.z = Math.max(0, s) * 0.9;
-    m.hip.position.y = 9.6 + Math.abs(Math.cos(d.walk)) * 0.3 * Math.min(1, sp);
+    m.hip.position.y = 9.6 + Math.abs(Math.cos(stepA(d.walk))) * 0.3 * Math.min(1, sp);
     m.torso.rotation.x = Math.sin(e.t * 0.8) * 0.03;
     // arms: slam raises the fist; sweep points the cannon
     d.slamPose = Math.max(0, (d.slamPose || 0) - dt);
     d.sweepPose = Math.max(0, (d.sweepPose || 0) - dt);
     d.podKick = Math.max(0, (d.podKick || 0) - dt * 2);
     d.coreCharge = Math.max(0, (d.coreCharge || 0) - dt);
-    const fistUp = d.slamPose > 0.9 ? 2.4 : d.slamPose > 0 ? -0.3 : Math.sin(d.walk) * 0.25;
+    const fistUp = d.slamPose > 0.9 ? 2.4 : d.slamPose > 0 ? -0.3 : Math.sin(stepA(d.walk)) * 0.25;
     m.armR.rotation.z += (fistUp - m.armR.rotation.z) * Math.min(1, dt * 10);
-    const cannon = d.sweepPose > 0 ? 1.45 : -Math.sin(d.walk) * 0.25;
+    const cannon = d.sweepPose > 0 ? 1.45 : -Math.sin(stepA(d.walk)) * 0.25;
     m.armL.rotation.z += (cannon - m.armL.rotation.z) * Math.min(1, dt * 8);
     if (d.sweepPose > 0 && d.sweepAng !== undefined) m.armL.rotation.y = d.sweepAng - e.yaw; else m.armL.rotation.y *= 0.9;
     for (const pd of m.pods) pd.position.x = -0.4 - d.podKick * 0.6;
@@ -575,11 +577,11 @@ function omegaSweep(e, dir, delay = 0) {
   const a0 = K.angP(e) - dir * 1.1, a1 = a0 + dir * 2.2;
   const L = 42;
   // telegraph: fan of lines covering the arc
-  for (let i = 0; i <= 6; i++) { const a = a0 + (a1 - a0) * (i / 6); G.fx?.telegraphLine?.(e.x, e.z, e.x + Math.cos(a) * L, e.z + Math.sin(a) * L, 1.2, 0.9 + delay, 0xff2060); }
+  for (let i = 0; i <= 6; i++) { const a = a0 + (a1 - a0) * (i / 6); G.fx?.telegraphLine?.(e.x, e.z, e.x + Math.cos(a) * L, e.z + Math.sin(a) * L, 1.2, 0.9 + delay, 0xff3020); }
   K.later(0.9 + delay, () => {
     if (!alive(e)) return;
     d.sweepPose = 1.9;
-    K.sweep(e, a0, a1, L, 1.3, 12, 1.8, { y: 8, color: 0xff3060 });
+    K.sweep(e, a0, a1, L, 1.3, 12, 1.8, { y: 8, color: 0xff3a20 });
     // track the arm along the sweep
     for (let i = 0; i <= 9; i++) K.later(i * 0.2, () => { d.sweepAng = yawOf(Math.cos(a0 + (a1 - a0) * i / 9), Math.sin(a0 + (a1 - a0) * i / 9)); });
   });

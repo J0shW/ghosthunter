@@ -6,6 +6,7 @@
 //        r: body radius, speed: base units/s, flying, hover (body height), mouth: [forward, up],
 //        strengths: [...], weakness: '...'  (for the select screen)
 //        build() -> { root: THREE.Object3D, animate(dt, player) } }
+//        special.windup: seconds of anticipation pose before cast (default 0.2, see player.js)
 // Passives must subscribe with player.on(event, fn) so hooks are removed on dispose.
 import { G } from '../core/game.js';
 import { hitEnemy, hitCircle } from '../core/combat.js';
@@ -18,6 +19,8 @@ import { buildLumen } from './models/characters/lumen.js';
 import { buildTitan } from './models/characters/titan.js';
 import { buildKraka } from './models/characters/kraka.js';
 import { buildVolta } from './models/characters/volta.js';
+// portraits for the UI: renderPortrait(id, size) -> canvas (also importable from the module itself)
+export { renderPortrait, portraitURL } from './models/characters/portrait.js';
 
 export const CHARACTERS = {};
 export function registerCharacter(def) { CHARACTERS[def.id] = def; return def; }
@@ -32,10 +35,11 @@ registerCharacter({
   id: 'rex', name: 'REX', title: 'The Atomic Lizard', color: 0xb6ff3a,
   desc: 'A balanced bruiser with a reactor for a heart. Breathes a sweeping atomic beam.',
   strengths: ['Sturdy', 'Long-range beam'], weakness: 'Smaller pickup range',
-  stats: { maxHp: 130, armor: 2, pickup: 0.9 }, r: 2.2, speed: 9, mouth: [3.4, 6.6],
+  stats: { maxHp: 130, armor: 2, pickup: 0.9 }, r: 2.2, speed: 9, mouth: [4.6, 6.3],
   weapon: 'atomic_breath', build: buildRex,
   unlock: null,
   special: {
+    windup: 0.28,
     name: 'Atomic Roar', desc: 'A blast of radiation that stuns and hurls back everything nearby.', cooldown: 14,
     cast(p) {
       const R = 15 * area();
@@ -67,10 +71,11 @@ registerCharacter({
   id: 'brutus', name: 'BRUTUS', title: 'The Great Ape', color: 0xff7a30,
   desc: 'Fast and furious. Flattens buildings in a few blows and heals on the wreckage.',
   strengths: ['Fast', 'Crushes buildings', 'Heals from wrecks'], weakness: 'Melee only, smaller area',
-  stats: { maxHp: 140, structure: 1.8, area: 0.9, might: 1.1, knockback: 1.2 }, r: 2.4, speed: 10.5, mouth: [2.5, 6],
+  stats: { maxHp: 140, structure: 1.8, area: 0.9, might: 1.1, knockback: 1.2 }, r: 2.4, speed: 10.5, mouth: [3.4, 4.6],
   weapon: 'fist_slam', build: buildBrutus,
   unlock: { text: 'Flatten 150 buildings (total)', check: (s) => (s.totals.buildings || 0) >= 150 },
   special: {
+    windup: 0.36,
     name: 'Rampage', desc: 'Charge forward, invulnerable, smashing through units and buildings, then slam.', cooldown: 12,
     cast(p) {
       const sp = (p.def.speed || 10) * p.stats.moveSpeed * 3;
@@ -297,10 +302,11 @@ registerCharacter({
   id: 'volta', name: 'VOLTA', title: 'The Storm Serpent', color: 0xfff060,
   desc: 'A living thunderhead. Crits arc to nearby enemies; lightning does the rest.',
   strengths: ['High crit', 'Crits chain', 'Fast'], weakness: 'Low HP, less raw damage',
-  stats: { maxHp: 85, crit: 0.18, critMult: 2.4, might: 0.9, cooldown: 0.95 }, r: 2.0, speed: 10, mouth: [1.6, 6.4],
+  stats: { maxHp: 85, crit: 0.18, critMult: 2.4, might: 0.9, cooldown: 0.95 }, r: 2.0, speed: 10, mouth: [2.4, 5.3],
   weapon: 'chain_lightning', build: buildVolta,
   unlock: { text: 'Win a run', check: (s, r) => (s.totals.wins || 0) >= 1 || !!r?.won },
   special: {
+    windup: 0.26,
     name: 'Thunderstorm', desc: 'Call down a storm: 5 s of lightning strikes on nearby enemies.', cooldown: 16,
     cast(p) {
       p.sp.storm = { t: 5 * p.stats.duration, tick: 0, n: 0 };

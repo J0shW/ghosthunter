@@ -9,12 +9,14 @@
 //   p.pose('attack', seconds)), forced ({vx, vz, t, ghost}) scripted movement used
 //   by specials (e.g. Rampage), aimAt(dx, dz, t) turns the body toward an attack, on(event, fn) auto-unsubscribed on dispose,
 //   sp {} free state for the special, pas {} free state for the passive.
+//   windT / windMax: special wind-up (anticipation pose) before def.special.cast runs.
 import { G } from '../core/game.js';
 import { Stats } from '../core/stats.js';
 import { CHARACTERS } from '../content/characters.js';
 import { damp, clamp, angleDiff } from '../core/math.js';
 import { VFX } from '../content/models/characters/vfx.js';
 
+const WINDUP = 0.2; // seconds of special anticipation
 const DASH_TIME = 0.2, DASH_CD = 2.2, DASH_MULT = 3.2, DASH_IFRAMES = 0.32, HURT_IFRAMES = 0.5;
 
 export function createPlayer(characterId) {
@@ -30,7 +32,7 @@ export function createPlayer(characterId) {
     x: 0, z: 0, y: def.hover || 0, vx: 0, vz: 0, r: baseR, facingX: 1, facingZ: 0,
     hp: stats.maxHp, dead: false, invuln: 0, specialCd: 0, specialMax: def.special.cooldown,
     dashCd: 0, dashT: 0, dashInvuln: 0, dashDirX: 1, dashDirZ: 0,
-    flying: !!def.flying, hitFlash: 0, flashExtra: 0, attackT: 0, specialT: 0,
+    flying: !!def.flying, hitFlash: 0, flashExtra: 0, attackT: 0, specialT: 0, windT: 0, windMax: WINDUP,
     contactSlow: 1, forced: null, aimX: 1, aimZ: 0, aimT: 0, turn: 0, sinceHurt: 99, sp: {}, pas: {},
     get specialCharge() { return clamp(1 - Math.max(0, p.specialCd) / (p.specialMax || 1), 0, 1); },
     get dashCharge() { return clamp(1 - Math.max(0, p.dashCd) / DASH_CD, 0, 1); },
@@ -67,6 +69,7 @@ export function createPlayer(characterId) {
         VFX.ring(p.x, p.z, p.r * 0.6, p.r * 2.4, def.color || 0xffffff, 0.3);
         G.audio?.sfx?.('dash');
         def.onDash?.(p);
+        model.c?.squash?.(0.3);
       }
 
       // movement
@@ -80,7 +83,8 @@ export function createPlayer(characterId) {
         if (G.frame % 2 === 0) VFX.puff(p.x - p.dashDirX * p.r, 1 + p.y, p.z - p.dashDirZ * p.r, 0, 1, 0, p.r * 0.5, def.color || 0xffffff, 0.35, 1.5);
         if (p.dashT <= 0) { p.vx *= 0.45; p.vz *= 0.45; }
       } else {
-        const tx = mv.x * sp * p.contactSlow, tz = mv.z * sp * p.contactSlow;
+        const wk = p.windT > 0 ? 0.3 : 1; // planted while winding up a special
+        const tx = mv.x * sp * p.contactSlow * wk, tz = mv.z * sp * p.contactSlow * wk;
         // quick to accelerate, a touch quicker to stop: weighty but responsive
         const rate = mvl > 0.1 ? 11 : 13;
         p.vx = damp(p.vx, tx, rate, dt); p.vz = damp(p.vz, tz, rate, dt);
@@ -117,12 +121,16 @@ export function createPlayer(characterId) {
       p.turn = damp(p.turn, clamp(angleDiff(prevYaw, yaw) / Math.max(dt, 1e-4) * 0.15, -1, 1), 6, dt);
       prevYaw = yaw;
 
-      // special
-      if (G.input.pressed('special') && p.specialReady()) {
+      // special: a short wind-up pose (anticipation), then the cast
+      if (G.input.pressed('special') && p.specialReady() && !(p.windT > 0)) {
         p.specialMax = def.special.cooldown * stats.cooldown;
         p.specialCd = p.specialMax;
-        def.special.cast(p);
-        G.events.emit('special');
+        p.windMax = p.windT = def.special.windup ?? WINDUP;
+        G.cam?.shake?.(0.05);
+      }
+      if (p.windT > 0) {
+        p.windT -= dt;
+        if (p.windT <= 0) { p.windT = 0; def.special.cast(p); G.events.emit('special'); }
       }
       def.special.update?.(p, dt);
       def.passive?.update?.(p, dt);
@@ -166,7 +174,7 @@ export function createPlayer(characterId) {
           G.events.emit('playerHeal', p.hp);
           return;
         }
-        p.hp = 0; p.dead = true; p.mesh.visible = true; p.forced = null;
+        p.hp = 0; p.dead = true; p.mesh.visible = true; p.forced = null; p.windT = 0;
         G.events.emit('playerDied');
       }
     },
@@ -183,6 +191,7 @@ export function createPlayer(characterId) {
       def.passive?.end?.(p);
       VFX.clear();
       G.scene.remove(p.mesh);
+      model.dispose?.();
       // materials are per-player and get garbage collected with the model
     },
   };

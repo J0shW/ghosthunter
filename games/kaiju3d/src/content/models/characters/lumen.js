@@ -1,109 +1,103 @@
-// LUMEN, the giant moth: pale lunar wings with glowing cyan veins and
-// eyespots, a fur collar, feathered antennae. Hovers; flies over buildings.
+// LUMEN, the moon moth: a furry white thorax, a segmented lavender abdomen and four
+// huge wings painted with glowing cyan veins and magenta eyespots. Hovers; the wing
+// beat is held-pose (three frames a flap), the hind wings lag the fore wings.
 import * as THREE from 'three';
-import { makeMats, mesh, pivot, finish, geo, box, limb, seg, cone, sph, ico, sin, cos } from './kit.js';
+import { Atlas, Rig, paint, box, loft, spike, slab, gem, finish, rot, pos, sin, cos, PI } from './kit.js';
 
-function wingGeo(key, pts) {
-  return geo(key, () => {
-    const sh = new THREE.Shape();
-    sh.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
-    sh.closePath();
-    return new THREE.ShapeGeometry(sh).rotateX(Math.PI / 2); // x forward, y outward -> +Z
-  });
+function ring(c, cx, cy, r0, r1, col) {
+  for (let y = -r1; y <= r1; y++) for (let x = -r1; x <= r1; x++) { const d = Math.hypot(x, y); if (d >= r0 && d <= r1) paint.px(c, cx + x, cy + y, col); }
 }
-const FORE = [[0.7, 0], [2.1, 2.2], [2.6, 5.0], [1.9, 7.2], [0.4, 7.4], [-0.7, 5.6], [-1.0, 2.6], [-0.5, 0]];
-const HIND = [[-0.2, 0], [-0.6, 2.2], [-1.4, 4.6], [-3.0, 5.4], [-4.3, 4.2], [-4.1, 2.0], [-2.6, 0.6], [-1.1, 0]];
+function atlas() {
+  const A = new Atlas(37);
+  const P = paint;
+  // fore wing: x = along body (front at right), y = outward (tip at top)
+  const wing = (base, edge, vein, spotA, spotB, glow) => (c, x, y, w, h, r) => {
+    P.fill(c, x, y, w, h, base);
+    P.speckle(c, x, y, w, h, [edge], 0.06, r);
+    for (let i = 0; i < w; i++) { P.px(c, x + i, y + (i % 4 === 0 ? 1 : 0), edge, 1, 2); P.px(c, x + i, y + h - 2, edge, 1, 2); }
+    // veins fanning from the root (bottom centre) to the edge
+    for (let k = 0; k < 5; k++) {
+      const ex = x + 3 + k * (w - 6) / 4;
+      for (let s = 0; s <= 24; s++) { const q = s / 24; P.px(c, x + w / 2 + (ex - x - w / 2) * q, y + h - 2 - (h - 4) * q, glow ? vein : vein); }
+    }
+    ring(c, x + w * 0.62, y + h * 0.36, 3, 5, spotA);
+    ring(c, x + w * 0.62, y + h * 0.36, 0, 2, spotB);
+  };
+  A.region('fore', 0, 0, 2, 2, wing('#d6d0f0', '#7a6aa8', '#a0f4ff', '#3a2a5a', '#ff70d0'),
+    (c, x, y, w, h, r) => { wing('#1a1430', '#120c22', '#40e8ff', '#000000', '#ff40c0', true)(c, x, y, w, h, r); });
+  A.region('hind', 2, 0, 2, 2, wing('#b4a6e0', '#5a4a8a', '#ff9ae8', '#2a1c48', '#60f0ff'),
+    (c, x, y, w, h, r) => { wing('#140e28', '#0c0820', '#d040b0', '#000000', '#40e0ff', true)(c, x, y, w, h, r); });
+  A.region('fur', 0, 2, 1, 1, (c, x, y, w, h, r) => P.fur(c, x, y, w, h, '#f2eefa', '#b8b0d8', '#ffffff', r, 0.5), 0.22);
+  A.region('body', 1, 2, 1, 1, (c, x, y, w, h, r) => { P.fill(c, x, y, w, h, '#6a5aa0'); for (let j = 0; j < h; j += 4) { P.fill(c, x, y + j, w, 2, '#3e3268'); } P.speckle(c, x, y, w, h, ['#9a8ad0'], 0.1, r); }, 0.12);
+  A.region('abd', 2, 2, 2, 1, (c, x, y, w, h, r) => { P.fill(c, x, y, w, h, '#7a68b4'); for (let i = 0; i < w; i += 6) P.fill(c, x + i, y, 2, h, '#3e3268'); for (let i = 3; i < w; i += 6) P.fill(c, x + i, y + 6, 2, 4, '#60f0ff'); },
+    (c, x, y, w, h) => { for (let i = 3; i < w; i += 6) P.fill(c, x + i, y + 6, 2, 4, '#30d0ff'); });
+  A.region('eye', 0, 3, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#80f8ff'); P.fill(c, x + 4, y + 4, 8, 8, '#c8ffff'); }, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#20c8ff'); });
+  A.region('ant', 1, 3, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#e8e0ff'); for (let i = 0; i < w; i += 2) P.px(c, x + i, y + (i % 4), '#a0f4ff', 1, h - 4); }, 0.3);
+  A.region('base', 2, 3, 1, 1, (c, x, y, w, h) => P.fill(c, x, y, w, h, '#6a5aa0'));
+  return A;
+}
+
+const FORE = [[1.2, 0], [2.6, 2.4], [3.0, 5.2], [2.0, 7.6], [0.2, 7.6], [-1.0, 5.4], [-1.1, 2.4], [-0.5, 0]];
+const HIND = [[0.2, 0], [-0.4, 2.4], [-1.4, 4.6], [-3.2, 5.4], [-4.6, 4.0], [-4.3, 1.8], [-2.6, 0.5], [-1.2, 0]];
+const FEATHER = [[0, -0.05], [2.4, -0.05], [2.7, 0.35], [2.2, 0.7], [0.4, 0.45]];
 
 export function buildLumen() {
-  const M = makeMats();
-  const side = THREE.DoubleSide;
-  const wingM = M(0xcfc8e8, 0x1a1430, { side }), wingM2 = M(0x9a8cc8, 0x100c24, { side });
-  const fur = M(0xf2eef8, 0x201c30), body = M(0x6a5a8a), bodyD = M(0x3e3458);
-  const glow = M(0x80fff0, 0x30e0ff, { side }), glow2 = M(0xff9ae0, 0xd040b0, { side }), eyeM = M(0x80f8ff, 0x20b0ff);
+  const A = atlas();
+  const R = new Rig(A, { aoH: 1 });
   const root = new THREE.Group();
-  const bodyG = pivot(root);
-  const core = pivot(bodyG, 0, 0, 0);
-  core.rotation.z = 0.12;
+  const body = new THREE.Group(); root.add(body);
 
-  // thorax + fur collar + abdomen
-  mesh(core, sph(1.15, 8, 6), body, [0, 0, 0], null, [1.25, 1, 1]);
-  mesh(core, ico(1.2, 0), fur, [0.6, 0.25, 0], null, [0.9, 1.0, 1.25]);
-  const abdomen = pivot(core, -1.1, -0.1, 0);
-  abdomen.rotation.y = Math.PI;
+  const core = R.bone(null, [0, 0, 0], [0, 0, 0.12]);
+  const head = R.bone(core, [1.5, 0.35, 0]);
   const abd = [];
-  let par = abdomen, r = 1.0;
-  for (let i = 0; i < 5; i++) {
-    const p = pivot(par, i ? 0.85 : 0, 0, 0);
-    mesh(p, seg(r * 0.82, r, 0.95), i % 2 ? bodyD : body);
-    mesh(p, box(0.2, r * 1.6, r * 1.6), fur, [0.05, 0, 0]);
-    abd.push(p); par = p; r *= 0.82;
-  }
-  // head
-  const head = pivot(core, 1.5, 0.3, 0);
-  mesh(head, sph(0.6, 7, 5), body);
-  mesh(head, sph(0.42, 6, 5), eyeM, [0.35, 0.1, 0.42]);
-  mesh(head, sph(0.42, 6, 5), eyeM, [0.35, 0.1, -0.42]);
-  // feathered antennae
-  const ants = [];
+  let par = R.bone(core, [-0.9, -0.1, 0], [0, PI, -0.15]); abd.push(par);
+  for (let i = 1; i < 3; i++) { par = R.bone(par, [1.05, 0, 0], [0, 0, -0.08]); abd.push(par); }
+  const wings = [1, -1].map((sd) => ({
+    sd,
+    fw: R.bone(core, [0.25, 0.35, sd * 0.65]),
+    hw: R.bone(core, [-0.35, 0.25, sd * 0.6]),
+  }));
+
+  // thorax: furry ball + collar, abdomen tube
+  R.add(core, loft([[-0.9, 0.5, 0.5], [-0.4, 1.05, 1.0], [0.5, 1.1, 1.05], [1.0, 0.6, 0.6]], 6), { uv: 'body', r: [0, 0, -PI / 2] });
+  R.add(core, loft([[-0.7, 0.9, 0.9], [0, 1.35, 1.35], [0.6, 1.0, 1.0], [0.9, 0.3, 0.3]], 7), { uv: 'fur', p: [0.75, 0.15, 0], r: [0, 0, -PI / 2 + 0.3] });
+  R.chain(abd, { n: 6, tip: 1.3, uv: 'abd', parent: core, r: (u) => { const k = 0.95 * (1 - u * 0.75) * (u < 0.15 ? 0.75 + u * 1.6 : 1); return [k, k]; } });
+  // legs dangling (static, merged into the thorax)
+  for (let k = 0; k < 3; k++) for (const sd of [1, -1]) R.add(core, box(0.16, 1.6, 0.16, { bot: { x: 0.5 - k * 0.3, z: sd * 0.4 } }), { uv: 'body', p: [0.6 - k * 0.55, -1.2, sd * 0.55], r: [sd * 0.35, 0, 0] });
+  // head: big compound eyes, feathered antennae
+  R.add(head, box(0.9, 0.9, 1.0, { top: { sx: 0.8, sz: 0.8 } }), { uv: 'body' });
   for (const sd of [1, -1]) {
-    const a = pivot(head, 0.3, 0.45, sd * 0.25);
-    a.rotation.set(sd * -0.5, 0, -0.5);
-    mesh(a, limb(0.06, 0.04, 2.6, 4), bodyD, null, [Math.PI, 0, 0]);
-    for (let k = 0; k < 5; k++) mesh(a, box(0.05, 0.05, 0.9 - k * 0.12), fur, [0, 0.5 + k * 0.45, 0]);
-    ants.push(a);
+    R.add(head, gem(0.42), { uv: 'eye', flat: true, p: [0.35, 0.1, sd * 0.45], s: [1, 1, 0.8] });
+    R.add(head, slab(FEATHER, 0.08), { uv: 'ant', flat: true, p: [0.2, 0.45, sd * 0.25], r: [sd * -0.6, -sd * 0.5, 1.0], s: [0.75, 0.55, 1] });
   }
-  // dangling legs
-  const legs = [];
-  for (let k = 0; k < 3; k++) for (const sd of [1, -1]) {
-    const l = pivot(core, 0.6 - k * 0.6, -0.8, sd * 0.6);
-    l.rotation.x = sd * 0.5;
-    mesh(l, limb(0.09, 0.06, 1.4, 4), bodyD);
-    legs.push(l);
+  // wings: thin slabs lying in the XZ plane, outward along +Z (mirrored on the other side)
+  for (const W of wings) {
+    R.add(W.fw, slab(FORE, 0.1), { uv: 'fore', flat: true, r: [PI / 2, 0, 0], s: [1, W.sd * -1, 1], uvAxis: 'z' });
+    R.add(W.hw, slab(HIND, 0.1), { uv: 'hind', flat: true, r: [PI / 2, 0, 0], s: [1, W.sd * -1, 1], uvAxis: 'z' });
   }
 
-  // wings: pivots at the thorax sides, mirrored with a negative scale
-  const wings = [];
-  for (const sd of [1, -1]) {
-    const pv = pivot(core, 0, 0.3, sd * 0.7);
-    const holder = pivot(pv); holder.scale.z = sd;
-    const fw = pivot(holder, 0.1, 0, 0);
-    mesh(fw, wingGeo('lumenFore', FORE), wingM);
-    // veins + eyespot
-    mesh(fw, box(0.12, 0.06, 6.6), glow, [0.6, 0.04, 3.6], [0, 0.18, 0]);
-    mesh(fw, box(0.08, 0.05, 4.2), glow, [-0.2, 0.04, 3.4], [0, -0.25, 0]);
-    mesh(fw, geo('lumenSpot', () => new THREE.CircleGeometry(0.85, 10).rotateX(-Math.PI / 2)), wingM2, [0.95, 0.06, 5.0]);
-    mesh(fw, geo('lumenSpot2', () => new THREE.CircleGeometry(0.5, 10).rotateX(-Math.PI / 2)), glow, [0.95, 0.09, 5.0]);
-    const hw = pivot(holder, -0.2, -0.05, 0);
-    mesh(hw, wingGeo('lumenHind', HIND), wingM2);
-    mesh(hw, geo('lumenSpot', () => null), wingM, [-2.7, 0.06, 3.3]);
-    mesh(hw, geo('lumenSpot2', () => null), glow2, [-2.7, 0.09, 3.3]);
-    mesh(hw, box(3.4, 0.05, 0.1), glow2, [-2.4, 0.04, 1.9], [0, 0.55, 0]);
-    wings.push({ pv, fw, hw, sd });
-  }
-  // a little pollen glow under the body
-  const halo = mesh(core, ico(0.5, 0), glow, [0, -1.0, 0]);
+  const built = R.build();
+  let lagF = 0, lagH = 0;
 
-  const c0 = finish(root, bodyG, M, (c) => {
-    const { s, t, atk, spc, p } = c;
-    const rate = 5 + s * 4 + spc * 6;
-    const fl = sin(t * rate);
-    c.hover = (p ? p.y : 5) + fl * 0.35 + 0.2;
-    core.rotation.z = 0.12 + s * 0.18 - atk * 0.1;
-    core.rotation.x = p ? -p.turn * 0.25 : 0; // bank into turns
+  return finish(root, body, built, (c) => {
+    const { s, t, atk, wind, hit, spw, spc, p, dt } = c;
+    // three-frame flap: up, mid, down
+    const rate = 3.2 + s * 1.5 + spc * 3;
+    const fr = Math.floor(t * rate * 3) % 4; // 0 up, 1 mid, 2 down, 3 mid
+    let flap = [0.75, 0.15, -0.45, 0.15][fr];
+    if (wind) flap = 1.0;            // wings cocked high ...
+    else if (hit > 0.6) flap = -0.7; // ... then swept down, throwing the dust
+    if (spw > 0) flap = 1.15;
+    lagF = flap;
+    lagH += (lagF - lagH) * Math.min(1, dt * 18); // hind wings follow through
+    c.hover = (p ? p.y : 5) + (fr === 2 ? 0.35 : fr === 0 ? -0.2 : 0) + 0.2 - spw * 0.4 + spc * 0.6;
+    rot(core, p ? -p.turn * 0.3 : 0, 0, s * 0.18 - atk * 0.1 - spw * 0.2);
+    rot(head, 0, sin(t * 0.8) * 0.15 * (1 - Math.min(1, s)), 0);
     for (const W of wings) {
-      const up = fl * (0.55 + spc * 0.25) + 0.15;
-      W.pv.rotation.x = -W.sd * up;
-      W.hw.rotation.x = -fl * 0.12; // hind wing lags a bit
-      W.fw.rotation.y = -W.sd * (atk * 0.35 + s * 0.12) * 0; // keep planar
-      W.pv.rotation.y = W.sd * (-0.15 * s + atk * 0.25);
+      rot(W.fw, -W.sd * lagF, W.sd * (-0.12 * s + hit * 0.3 + spc * 0.15), 0);
+      rot(W.hw, -W.sd * lagH * 0.85, W.sd * (0.1 * s), 0);
     }
-    for (let i = 0; i < abd.length; i++) abd[i].rotation.z = sin(t * 2 - i * 0.5) * 0.06 - 0.04;
-    for (const a of ants) a.rotation.z = -0.5 + sin(t * 3) * 0.08 - s * 0.3;
-    for (let i = 0; i < legs.length; i++) legs[i].rotation.z = -0.3 - s * 0.6 + sin(t * 4 + i) * 0.1;
-    const g = 0.8 + 0.2 * sin(t * 2.5) + atk * 0.5 + spc;
-    glow.emissive.setRGB(0.19 * g, 0.88 * g, 1.0 * g); glow.userData.baseEmissive.copy(glow.emissive);
-    halo.scale.setScalar(0.6 + 0.3 * sin(t * 7) + spc);
-  }, { shadow: 4.2, baseSpeed: 10, walkFreq: 1 });
-  return c0;
+    for (let i = 0; i < abd.length; i++) rot(abd[i], 0, (p ? p.turn : 0) * 0.3 * (i + 1) * 0.5, sin(t * 2 - i * 0.6) * 0.08 - s * 0.05);
+    c.glow = 1 + 0.2 * sin(t * 2.5) + atk * 0.4 + spw * 0.8 + spc * 1.0;
+  }, { shadow: 4.2, hover: 4.7, baseSpeed: 10, walkFreq: 1, glow: 1.5, portrait: { bone: head, off: [0.1, 0.2, 0], dist: 5.0, yaw: 0.55, up: 0.25 } });
 }

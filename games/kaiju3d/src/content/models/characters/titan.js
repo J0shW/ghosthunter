@@ -1,114 +1,126 @@
-// TITAN-9, the siege mecha: gunmetal hull, hazard-orange trim, a single slit
-// visor, shoulder missile pods, a chest reactor and three hex armor plates.
+// TITAN-9, the siege mecha: a wedge chest on piston legs, a tiny head with a red slit
+// visor, two oversized missile pods, a cyan reactor and three hex armour plates
+// (hidden one by one as they break: their bones scale to zero). Panel-line pixel
+// texture, hazard stripes and a stencilled "09".
 import * as THREE from 'three';
-import { makeMats, mesh, pivot, finish, geo, box, limb, cyl, cone, sph, sin, cos } from './kit.js';
+import { Atlas, Rig, paint, box, loft, spike, slab, gem, finish, rot, pos, sin, cos, PI } from './kit.js';
+
+const DIG = { 0: ['111', '101', '101', '101', '111'], 9: ['111', '101', '111', '001', '111'] };
+function stencil(c, x, y, ch, col, s = 2) { DIG[ch].forEach((row, j) => [...row].forEach((b, i) => { if (b === '1') paint.px(c, x + i * s, y + j * s, col, s, s); })); }
+
+function atlas() {
+  const A = new Atlas(41);
+  const P = paint;
+  const hull = (b, l, h2) => (c, x, y, w, h, r) => P.panels(c, x, y, w, h, b, l, h2, r, 8, 8);
+  A.region('hull', 0, 0, 2, 2, hull('#b4bccb', '#4a5468', '#e4eaf4'), 0.2);
+  A.region('hullD', 2, 0, 1, 1, hull('#5a6478', '#262c3a', '#8490a8'), 0.12);
+  A.region('trim', 3, 0, 1, 1, (c, x, y, w, h) => P.hazard(c, x, y, w, h, '#ff8a1a', '#1a1a20', 4), 0.3);
+  A.region('decal', 2, 1, 1, 1, (c, x, y, w, h, r) => { hull('#b4bccb', '#4a5468', '#e4eaf4')(c, x, y, w, h, r); P.fill(c, x, y + 2, w, 3, '#d02020'); stencil(c, x + 2, y + 6, 0, '#1a1a24'); stencil(c, x + 9, y + 6, 9, '#1a1a24'); });
+  A.region('visor', 3, 1, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#ff4020'); P.fill(c, x, y + 6, w, 3, '#ffd0a0'); }, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#ff2a10'); P.fill(c, x, y + 6, w, 3, '#ffb080'); });
+  A.region('reactor', 0, 2, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#40c8ff'); ring(c, x + 8, y + 8, '#e0ffff'); }, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#20a0ff'); ring(c, x + 8, y + 8, '#c0ffff'); });
+  A.region('plate', 1, 2, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#9adfff'); P.fill(c, x + 2, y + 2, w - 4, h - 4, '#5ab8e8'); P.fill(c, x + 5, y + 5, w - 10, h - 10, '#c8f4ff'); }, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#2a7ab0'); P.fill(c, x + 5, y + 5, w - 10, h - 10, '#60d0ff'); });
+  A.region('pod', 2, 2, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#2a303c'); for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { P.fill(c, x + 1 + i * 5, y + 1 + j * 5, 4, 4, '#101218'); P.fill(c, x + 2 + i * 5, y + 2 + j * 5, 2, 2, '#ffa030'); } },
+    (c, x, y, w, h) => { for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) P.fill(c, x + 2 + i * 5, y + 2 + j * 5, 2, 2, '#ff8010'); });
+  A.region('joint', 3, 2, 1, 1, (c, x, y, w, h, r) => { P.fill(c, x, y, w, h, '#22262e'); for (let j = 0; j < h; j += 3) P.fill(c, x, y + j, w, 1, '#3a404c'); }, 0.04);
+  A.region('flame', 0, 3, 1, 1, (c, x, y, w, h) => P.bands(c, x, y, w, h, ['#ffffff', '#c0f0ff', '#60c8ff', '#2060ff']), (c, x, y, w, h) => P.bands(c, x, y, w, h, ['#ffffff', '#a0e8ff', '#40a0ff', '#1040c0']));
+  A.region('base', 1, 3, 1, 1, hull('#7a8698', '#30384a', '#aab8cc'));
+  return A;
+}
+function ring(c, cx, cy, col) { for (let a = 0; a < 16; a++) paint.px(c, cx + Math.round(cos(a / 16 * PI * 2) * 5), cy + Math.round(sin(a / 16 * PI * 2) * 5), col); }
 
 export function buildTitan() {
-  const M = makeMats();
-  const hull = M(0x8a95a2, 0x080a0c), hullD = M(0x4c5560, 0x040506), trim = M(0xf08a20, 0x301400), joint = M(0x22262c);
-  const visor = M(0xff5030, 0xff2a10), reactor = M(0x70e8ff, 0x20c0ff), plateM = M(0x9adfff, 0x2a7aa0);
-  const thrust = M(0x80d8ff, 0x40a0ff), podHole = M(0xffc060, 0xff6000);
+  const A = atlas();
+  const R = new Rig(A, { aoH: 4 });
   const root = new THREE.Group();
-  const body = pivot(root);
+  const body = new THREE.Group(); root.add(body);
 
-  const hips = pivot(body, 0, 3.4, 0);
-  mesh(hips, box(1.6, 0.9, 2.4), hullD);
-  mesh(hips, box(0.9, 1.0, 1.0), trim, [0.6, -0.3, 0]);
-  const torso = pivot(hips, 0, 0.5, 0);
-  mesh(torso, box(2.2, 2.4, 3.2), hull, [0, 1.4, 0]);
-  mesh(torso, box(0.5, 1.4, 2.4), hullD, [1.15, 1.2, 0]);
-  mesh(torso, box(2.0, 0.25, 3.3), trim, [0, 0.35, 0]);
-  const core = mesh(torso, geo('titanCore', () => new THREE.CylinderGeometry(0.55, 0.55, 0.3, 6).rotateZ(Math.PI / 2)), reactor, [1.42, 1.5, 0]);
-  // back thrusters
-  const thrusters = [];
-  for (const z of [-0.8, 0.8]) {
-    mesh(torso, cyl(0.45, 0.6, 1.2, 6), hullD, [-1.4, 1.6, z], [0, 0, Math.PI / 2]);
-    const f = mesh(torso, cone(0.4, 1.4, 6), thrust, [-2.0, 1.6, z], [0, 0, Math.PI / 2]);
-    thrusters.push(f);
-  }
-  // head
-  const head = pivot(torso, 0.2, 2.75, 0);
-  mesh(head, box(1.1, 0.8, 1.1), hull, [0, 0.35, 0]);
-  mesh(head, box(0.2, 0.2, 0.95), visor, [0.56, 0.42, 0]);
-  mesh(head, box(0.7, 0.2, 1.2), hullD, [0, 0.82, 0]);
-  mesh(head, cone(0.06, 1.2, 3), joint, [-0.3, 0.8, 0.45]);
-  // armor plates (visible per p.plates)
-  const plates = [];
-  const hexG = geo('titanHex', () => new THREE.CylinderGeometry(0.55, 0.55, 0.18, 6).rotateZ(Math.PI / 2));
-  plates.push(mesh(torso, hexG, plateM, [1.42, 1.5, 1.05]));
-  plates.push(mesh(torso, hexG, plateM, [1.42, 1.5, -1.05]));
-  plates.push(mesh(torso, hexG, plateM, [1.3, 0.55, 0], null, [1, 0.8, 0.8]));
+  const hips = R.bone(null, [0, 3.5, 0]);
+  const torso = R.bone(hips, [0, 0.4, 0]);
+  const head = R.bone(torso, [0.35, 3.0, 0]);
+  const pods = [1, -1].map((sd) => R.bone(torso, [-0.2, 2.75, sd * 2.15], [0, 0, 0.15]));
+  const arms = [1, -1].map((sd) => {
+    const up = R.bone(torso, [0.1, 1.9, sd * 2.05]);
+    const fo = R.bone(up, [0, -1.7, 0], [0, 0, 0.9]);
+    return { sd, up, fo };
+  });
+  const legs = [1, -1].map((sd) => {
+    const th = R.bone(hips, [0, -0.3, sd * 1.05]);
+    const sh = R.bone(th, [0, -1.6, 0]);
+    return { sd, th, sh };
+  });
+  const plates = [R.bone(torso, [1.42, 1.55, 1.0]), R.bone(torso, [1.42, 1.55, -1.0]), R.bone(torso, [1.3, 0.55, 0])];
+  const flames = [1, -1].map((sd) => R.bone(torso, [-2.15, 1.7, sd * 0.8], [0, 0, -PI / 2]));
 
-  // shoulders with missile pods
-  const pods = [];
-  for (const sd of [1, -1]) {
-    const sp = pivot(torso, -0.1, 2.5, sd * 2.0);
-    mesh(sp, box(1.7, 1.1, 1.3), hullD);
-    mesh(sp, box(1.75, 0.2, 1.35), trim, [0, -0.45, 0]);
-    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) mesh(sp, box(0.1, 0.28, 0.28), podHole, [0.88, 0.22 - a * 0.42, -0.3 + b * 0.6]);
-    pods.push(sp);
+  // pelvis + wedge chest (wider at the shoulders), back reactor housing
+  R.add(hips, box(1.7, 1.0, 2.5, { bot: { sx: 0.8, sz: 0.75 } }), { uv: 'hullD' });
+  R.add(hips, box(0.5, 0.8, 1.0), { uv: 'trim', p: [0.8, -0.2, 0] });
+  R.add(torso, box(2.5, 2.7, 3.0, { bot: { sx: 0.75, sz: 0.7 }, top: { sx: 1.0, sz: 1.15 } }), { uv: 'hull', p: [0, 1.5, 0] });
+  R.add(torso, box(0.6, 1.6, 2.2, { top: { sx: 0.7 } }), { uv: 'hullD', p: [1.2, 1.4, 0] });
+  R.add(torso, box(2.6, 0.3, 3.5), { uv: 'trim', p: [0, 2.85, 0] });
+  R.add(torso, loft([[0, 0.55, 0.55], [0.25, 0.55, 0.55]], 6, { rot: PI / 6 }), { uv: 'reactor', flat: true, p: [1.42, 1.5, 0], r: [0, 0, -PI / 2] });
+  for (const sd of [1, -1]) R.add(torso, loft([[0, 0.6, 0.6], [1.1, 0.45, 0.45]], 6), { uv: 'joint', p: [-1.1, 1.7, sd * 0.8], r: [0, 0, PI / 2] });
+  // tiny head, slit visor, antenna
+  R.add(head, box(1.1, 0.85, 1.15, { top: { sx: 0.8, sz: 0.85 } }), { uv: 'hullD', p: [0, 0.4, 0] });
+  R.add(head, box(0.15, 0.2, 0.95), { uv: 'visor', flat: true, p: [0.56, 0.45, 0] });
+  R.add(head, spike(0.07, 1.3, 3), { uv: 'joint', p: [-0.3, 0.8, 0.4] });
+  // missile pods: huge boxes, launch face toward the front
+  for (const [i, b] of pods.entries()) {
+    const sd = i ? -1 : 1;
+    R.add(b, box(2.1, 1.4, 1.6, { top: { sx: 0.9 } }), { uv: 'decal' });
+    R.add(b, box(0.1, 1.2, 1.4), { uv: 'pod', flat: true, p: [1.08, 0, 0] });
+    R.add(b, box(2.15, 0.25, 1.65), { uv: 'trim', p: [0, -0.62, 0] });
+    R.add(b, box(0.8, 0.5, 0.4), { uv: 'joint', p: [-0.2, -0.6, -sd * 0.6] });
   }
   // arms with forearm cannons
-  const arms = [];
-  for (const sd of [1, -1]) {
-    const sh = pivot(torso, 0, 1.9, sd * 2.0);
-    mesh(sh, sph(0.55, 6, 4), joint);
-    mesh(sh, limb(0.45, 0.42, 1.5, 6), hull, [0, -0.2, 0]);
-    const el = pivot(sh, 0, -1.7, 0);
-    el.rotation.z = 0.9;
-    mesh(el, box(0.95, 1.8, 0.95), hullD, [0, -0.8, 0]);
-    mesh(el, cyl(0.25, 0.25, 0.8, 6), joint, [0, -1.95, 0]);
-    mesh(el, box(1.0, 0.2, 1.0), trim, [0, -0.25, 0]);
-    arms.push({ sh, el, sd });
+  for (const a of arms) {
+    R.add(a.up, loft([[0, 0.55, 0.55], [0.4, 0.6, 0.6], [0.8, 0.4, 0.4]], 6), { uv: 'joint', p: [0, -0.4, 0] });
+    R.add(a.up, box(0.85, 1.5, 0.85), { uv: 'hull', p: [0, -0.9, 0] });
+    R.add(a.fo, box(1.0, 1.9, 1.0, { bot: { sx: 1.1, sz: 1.1 } }), { uv: 'hullD', p: [0, -0.85, 0] });
+    R.add(a.fo, box(1.05, 0.25, 1.05), { uv: 'trim', p: [0, -0.2, 0] });
+    R.add(a.fo, loft([[0, 0.28, 0.28], [0.9, 0.28, 0.28]], 6), { uv: 'joint', p: [0, -1.8, 0], r: [PI, 0, 0] });
   }
-  // legs
-  const legs = [];
-  for (const sd of [1, -1]) {
-    const hip = pivot(hips, 0, -0.3, sd * 0.95);
-    mesh(hip, box(1.0, 1.6, 0.9), hull, [0, -0.7, 0]);
-    const knee = pivot(hip, 0, -1.5, 0);
-    mesh(knee, sph(0.45, 6, 4), joint);
-    mesh(knee, box(1.1, 1.6, 1.0), hullD, [0, -0.75, 0]);
-    mesh(knee, box(0.25, 0.9, 0.7), trim, [0.58, -0.6, 0]);
-    const foot = pivot(knee, 0, -1.5, 0);
-    mesh(foot, box(1.9, 0.4, 1.2), hull, [0.25, -0.15, 0]);
-    legs.push({ hip, knee, foot, sd });
+  // piston legs, knee guards, big flat feet
+  for (const L of legs) {
+    R.add(L.th, box(1.0, 1.7, 0.95, { bot: { sx: 0.85 } }), { uv: 'hull', p: [0, -0.75, 0] });
+    R.add(L.sh, box(1.2, 1.7, 1.05, { bot: { sx: 0.85, sz: 0.9 } }), { uv: 'hullD', p: [0, -0.75, 0] });
+    R.add(L.sh, box(0.3, 1.0, 0.75, { top: { x: 0.15 } }), { uv: 'trim', p: [0.65, -0.45, 0] });
+    R.add(L.sh, box(2.1, 0.5, 1.35, { top: { sx: 0.75, sz: 0.85, x: -0.15 } }), { uv: 'hull', p: [0.3, -1.65, 0] });
   }
+  // armour plates (hex) and thruster flames on their own bones
+  for (const [i, b] of plates.entries()) R.add(b, loft([[0, 0.55, 0.55], [0.18, 0.55, 0.55]], 6), { uv: 'plate', flat: true, r: [0, 0, -PI / 2], s: i === 2 ? [0.8, 1, 0.8] : 1 });
+  for (const b of flames) R.add(b, loft([[0, 0.42, 0.42], [0.5, 0.35, 0.35], [1.6, 0, 0]], 6), { uv: 'flame', flat: true, r: [0, 0, PI], p: [0, 0, 0] });
 
-  let recoil = 0, lastAtk = 0, podSide = 0;
-  return finish(root, body, M, (c) => {
-    const { s, ph, t, atk, spc, dt, p } = c;
-    if (p && p.attackT > lastAtk + 0.01) { recoil = 1; podSide = 1 - podSide; }
-    lastAtk = p ? p.attackT : 0;
-    recoil = Math.max(0, recoil - dt * 6);
+  const built = R.build();
+  let recoil = 0, podSide = 0, lastN = 0;
+
+  return finish(root, body, built, (c) => {
+    const { s, ph, t, wind, hit, spw, spc, p, dt, atkN } = c;
+    if (atkN !== lastN) { lastN = atkN; recoil = 1; podSide = 1 - podSide; }
+    recoil = Math.max(0, recoil - dt * 7);
     const step = Math.abs(sin(ph));
-    hips.position.y = 3.4 - step * 0.2 * s + sin(t * 1.5) * 0.03;
-    torso.rotation.y = sin(ph) * 0.08 * s;
-    torso.rotation.z = -0.05 * s - recoil * 0.05;
-    for (let i = 0; i < pods.length; i++) {
-      pods[i].position.x = -0.1 - (i === podSide ? recoil * 0.35 : 0);
-      pods[i].rotation.z = 0.15 + spc * 0.25;
+    // heavy stomp: hips drop on each footfall
+    pos(hips, 0, -step * 0.25 * s + sin(t * 1.5) * 0.03 - spw * 0.45, 0);
+    if (s > 0.3 && step < 0.25) c.squash(0.12);
+    rot(torso, 0, sin(ph) * 0.08 * s, -0.05 * s - recoil * 0.06 + spw * 0.12 - spc * 0.05);
+    for (let i = 0; i < 2; i++) {
+      pos(pods[i], -(i === podSide ? recoil * 0.4 : 0), spw * 0.3, 0);
+      rot(pods[i], 0, 0, spw * 0.4 + spc * 0.25 + (i === podSide ? recoil * 0.1 : 0));
     }
     for (const L of legs) {
-      const ph2 = ph + (L.sd > 0 ? 0 : Math.PI);
-      L.hip.rotation.z = sin(ph2) * 0.45 * s;
-      L.knee.rotation.z = -Math.max(0, -cos(ph2)) * 0.7 * s;
-      L.foot.rotation.z = -L.hip.rotation.z - L.knee.rotation.z;
+      const ph2 = ph + (L.sd > 0 ? 0 : PI);
+      rot(L.th, 0, 0, sin(ph2) * 0.45 * s + spw * 0.3);
+      rot(L.sh, 0, 0, -Math.max(0, -cos(ph2)) * 0.7 * s - spw * 0.5);
     }
-    for (const A of arms) {
-      A.sh.rotation.z = sin(ph + (A.sd > 0 ? Math.PI : 0)) * 0.3 * s + spc * 0.5;
-      A.el.rotation.z = 0.9 + spc * 0.6;
-      A.sh.rotation.x = A.sd * 0.08;
+    for (const a of arms) {
+      rot(a.up, a.sd * 0.08, 0, sin(ph + (a.sd > 0 ? PI : 0)) * 0.3 * s + spc * 0.4 + spw * -0.3);
+      rot(a.fo, 0, 0, spc * 0.5 + spw * 0.6);
     }
-    head.rotation.y = sin(t * 0.7) * 0.15 * (1 - s);
+    rot(head, 0, sin(t * 0.7) * 0.25 * (1 - Math.min(1, s)), 0);
     const n = p ? (p.plates ?? 3) : 3;
-    for (let i = 0; i < plates.length; i++) plates[i].visible = i < n;
-    const od = spc;
-    const k = 0.8 + 0.2 * sin(t * 4) + od * 1.2;
-    reactor.emissive.setRGB(0.12 * k + od * 0.8, 0.75 * k, 1.0 * k - od * 0.4); reactor.userData.baseEmissive.copy(reactor.emissive);
-    visor.emissive.setRGB(1, 0.16 + od * 0.6, 0.06); visor.userData.baseEmissive.copy(visor.emissive);
-    const boost = Math.max(od, p && p.dashT > 0 ? 1 : 0, s * 0.3);
-    for (const f of thrusters) { f.scale.set(1, 0.4 + boost * 1.2 + sin(t * 40) * 0.1 * boost, 1); f.visible = boost > 0.1; }
-    core.rotation.x = t * (1 + od * 6);
-  }, { shadow: 3.2, baseSpeed: 7.2, walkFreq: 1.1 });
+    for (let i = 0; i < plates.length; i++) plates[i].scale.setScalar(i < n ? 1 : 0);
+    const boost = Math.max(spc, p && p.dashT > 0 ? 1 : 0, s * 0.35);
+    const fl = boost > 0.1 ? 0.5 + boost * 0.9 + (Math.floor(t * 20) % 2) * 0.25 : 0;
+    for (const f of flames) f.scale.set(fl > 0 ? 1 : 0, fl, fl > 0 ? 1 : 0);
+    c.glow = 1 + 0.15 * sin(t * 4) + spw * 0.8 + spc * 0.9 + recoil * 0.3;
+  }, { shadow: 3.2, baseSpeed: 7.2, walkFreq: 1.1, portrait: { bone: head, off: [0.1, 0.2, 0], dist: 6.0, yaw: 0.55, up: 0.15 } });
 }

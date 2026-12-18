@@ -113,8 +113,10 @@ registerWeapon({
       wave: L >= 6 ? 9.5 : 7.5, stun: L >= 4 ? 0.6 : 0, knock: L >= 7 ? 2.2 : 1.6, every: L >= 8 ? 2 : 3,
     };
   },
-  init(w) { w.state = { n: 0, side: 1 }; },
+  init(w) { w.state = { n: 0, side: 1, pend: null }; },
   update(w, dt) {
+    const P = w.state.pend;
+    if (P) { P.t -= dt; if (P.t <= 0) { w.state.pend = null; if (!G.player.dead) slamLand(w, P); } }
     w.cd -= dt;
     if (w.cd > 0) return;
     const st = w.def.stats(w.level), S = w.state, p = G.player, s = sz();
@@ -125,8 +127,14 @@ registerWeapon({
     if (target) { const dx = target.x - p.x, dz = target.z - p.z, l = Math.hypot(dx, dz) || 1; fx = dx / l; fz = dz / l; p.aimAt(fx, fz, 0.35); }
     w.cd = W.cooldown(st.cooldown);
     S.n++; S.side = -S.side;
-    p.pose('attack', 0.22);
-    const sx = -fz * S.side, sz2 = fx * S.side;
+    p.pose('attack', 0.3);
+    S.pend = { t: 0.08, fx, fz, side: S.side, n: S.n }; // fist raised; it lands a beat later
+  },
+});
+function slamLand(w, P) {
+    const st = w.def.stats(w.level), p = G.player, s = sz(), S = w.state;
+    const { fx, fz } = P;
+    const sx = -fz * P.side, sz2 = fx * P.side;
     const reach = 3.6 * s, r = st.r * W.st().area * s;
     const x = p.x + fx * reach + sx * 1.3 * s, z = p.z + fz * reach + sz2 * 1.3 * s;
     hitCircle(x, z, r, st.damage, { weapon: 'fist_slam', knock: st.knock, ox: p.x, oz: p.z, structureMult: 2 });
@@ -136,7 +144,7 @@ registerWeapon({
     G.fx?.dust?.(x, z, r);
     G.fx?.spark?.(x, 1.5, z, 6, 0xffb060);
     G.cam?.shake?.(0.05);
-    if (S.n % st.every === 0) {
+    if (P.n % st.every === 0) {
       const R = st.wave * W.st().area * s;
       hitCircle(p.x, p.z, R, st.damage * 0.6, { weapon: 'fist_slam', knock: st.knock * 1.2, air: false, status: st.stun ? { stun: st.stun } : undefined, structureMult: 1.5 });
       VFX.ring(p.x, p.z, 1, R, 0xffd090, 0.45);
@@ -146,8 +154,7 @@ registerWeapon({
       G.cam?.shake?.(0.12);
       G.audio?.sfx?.('stomp');
     } else G.audio?.sfx?.('punch');
-  },
-});
+}
 
 // ---------------------------------------------------------------------------
 // LUMEN: Scale Dust. Glowing wing-scales that home in on enemies.
@@ -269,26 +276,29 @@ function launch(w, st, p, angle) {
 
 // ---------------------------------------------------------------------------
 // KRAKA: Tentacle Lash. Whip-like tentacles sweep out in several directions.
-const tentSeg = new THREE.CylinderGeometry(1, 1, 1, 6).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
-const tentTip = new THREE.IcosahedronGeometry(1, 0);
-function makeTentacle() {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xb04070, flatShading: true, emissive: 0x200010 });
-  const spot = new THREE.MeshLambertMaterial({ color: 0x50ffe0, emissive: 0x20e0c0, flatShading: true });
-  const root = new THREE.Group();
-  const segs = [];
-  let par = root;
-  const NSEG = 6;
-  for (let i = 0; i < NSEG; i++) {
-    const g = new THREE.Group();
-    const m = new THREE.Mesh(tentSeg, i % 2 ? spot : mat);
-    const r = 0.55 * (1 - i / NSEG * 0.75);
-    m.scale.set(1, r, r); g.add(m);
-    if (i % 2 === 0) { const s = new THREE.Mesh(tentTip, spot); s.scale.setScalar(r * 0.45); s.position.set(0.5, r * 0.8, 0); g.add(s); }
-    par.add(g); segs.push(g); par = g;
-  }
-  root.visible = false;
-  return { root, segs, mats: [mat, spot], t: 0, T: 0.36, a: 0, hit: new Set(), active: false };
+// All lash tentacles share ONE instanced mesh of tapered 5-sided segments with a pixel
+// texture (magenta skin, pale sucker stripe, teal photophores): one draw call total.
+const NSEG = 6, TMAX = 10;
+let tentMesh = null;
+function tentacleMesh() {
+  if (tentMesh) return tentMesh;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#c83480'; c.fillRect(0, 0, 16, 16);
+  c.fillStyle = '#80185a'; for (let i = 0; i < 16; i += 4) c.fillRect(i, 0, 1, 16);
+  c.fillStyle = '#f0a8c0'; c.fillRect(0, 6, 16, 4);
+  c.fillStyle = '#a04870'; for (let i = 1; i < 16; i += 3) c.fillRect(i, 7, 2, 2);
+  c.fillStyle = '#60fff0'; c.fillRect(3, 1, 2, 2); c.fillRect(11, 12, 2, 2);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+  const geo = new THREE.CylinderGeometry(0.72, 1, 1, 5, 1).rotateZ(-Math.PI / 2).translate(0.5, 0, 0);
+  const mat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0x3a0a24, flatShading: true });
+  tentMesh = new THREE.InstancedMesh(geo, mat, NSEG * TMAX);
+  tentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  tentMesh.frustumCulled = false; tentMesh.count = 0;
+  return tentMesh;
 }
+const _tm = new THREE.Matrix4(), _tq = new THREE.Quaternion(), _te = new THREE.Euler(0, 0, 0, 'YZX'), _tp = new THREE.Vector3(), _ts = new THREE.Vector3();
 registerWeapon({
   id: 'tentacle_lash', name: 'Tentacle Lash', icon: '🐙', color: 0x50ffe0, character: 'kraka',
   desc: 'Lash out with tentacles in several directions at once.',
@@ -304,26 +314,29 @@ registerWeapon({
   update(w, dt) {
     const S = w.state, st = w.def.stats(w.level), p = G.player, s = sz();
     const len = st.len * Math.sqrt(W.st().area) * s;
+    const M = tentacleMesh();
+    if (M.parent !== G.scene) G.scene.add(M);
+    let n = 0;
     for (const T of S.pool) {
       if (!T.active) continue;
       T.t += dt;
       if (T.t < 0) continue;
-      T.root.visible = true;
       const k = T.t / T.T;
-      if (k >= 1) { T.active = false; T.root.visible = false; continue; }
-      const ext = k < 0.45 ? 1 - Math.pow(1 - k / 0.45, 3) : 1 - Math.max(0, (k - 0.75) / 0.25);
-      const a = T.a + (k - 0.5) * 1.1 * T.dir;
-      T.root.position.set(p.x, 1.4 * s, p.z);
-      T.root.rotation.set(0, -a, 0);
-      const segL = (len * ext) / T.segs.length;
-      for (let i = 0; i < T.segs.length; i++) {
-        const g = T.segs[i];
-        g.position.x = i ? segL : 0.8 * s;
-        g.scale.set(1, 1, 1);
-        g.children[0].scale.x = segL * 1.02;
-        if (g.children[1]) g.children[1].position.x = segL * 0.5;
-        g.rotation.y = -T.dir * Math.sin(k * Math.PI) * 0.18 * (i / T.segs.length); // whip curl
-        g.rotation.z = i === 0 ? -0.08 : 0.01 * Math.sin(k * 10 + i);
+      if (k >= 1) { T.active = false; continue; }
+      // held poses: the whip shape advances in 15 fps steps
+      const ks = Math.floor(k * T.T * 15) / (T.T * 15);
+      const ext = ks < 0.45 ? 1 - Math.pow(1 - ks / 0.45, 3) : 1 - Math.max(0, (ks - 0.75) / 0.25);
+      const a = T.a + (ks - 0.5) * 1.1 * T.dir;
+      const segL = Math.max(0.05, (len * ext) / NSEG);
+      let x = p.x + Math.cos(a) * 0.8 * s, z = p.z + Math.sin(a) * 0.8 * s, y = 1.4 * s, ang = a;
+      for (let i = 0; i < NSEG; i++) {
+        const r = 0.55 * s * (1 - (i / NSEG) * 0.8);
+        ang += T.dir * Math.sin(ks * Math.PI) * 0.16 * (i / NSEG); // whip curl
+        const pitch = i === 0 ? -0.08 : 0.02;
+        _te.set(0, -ang, pitch); _tq.setFromEuler(_te);
+        _tm.compose(_tp.set(x, y, z), _tq, _ts.set(segL * 1.04, r, r));
+        M.setMatrixAt(n++, _tm);
+        x += Math.cos(ang) * segL; z += Math.sin(ang) * segL; y = Math.max(0.4, y + Math.sin(pitch) * segL);
       }
       if (k > 0.15 && k < 0.85) {
         const ex = p.x + Math.cos(a) * len * ext, ez = p.z + Math.sin(a) * len * ext;
@@ -336,28 +349,28 @@ registerWeapon({
           VFX.burst(e.x, 1.2, e.z, 2, 0x50ffe0, 4, 0.3, 0.3);
           if (st.venom && Math.random() < 0.15) p.heal(1);
         }
-        if (!T.wrecked && k > 0.4) { T.wrecked = true; G.city?.damageSegment?.(p.x, p.z, ex, ez, 1.4 * s, st.damage * 1.5 * W.st().structure); }
-        if (G.frame % 2 === 0) VFX.puff(ex, 1.2, ez, 0, 1, 0, 0.4, 0x50ffe0, 0.3);
+        if (!T.wrecked && k > 0.4) { T.wrecked = true; G.city?.damageSegment?.(p.x, p.z, ex, ez, 1.4 * s, st.damage * 1.5 * W.st().structure); G.fx?.dust?.(ex, ez, 2); }
+        if (G.frame % 3 === 0) VFX.puff(ex, 1.2, ez, 0, 1, 0, 0.4, 0x50ffe0, 0.3);
       }
     }
+    M.count = n; M.instanceMatrix.needsUpdate = true;
     w.cd -= dt;
     if (w.cd > 0) return;
     w.cd = W.cooldown(st.cooldown);
-    const n = W.amount(st.amount);
+    const cnt = W.amount(st.amount);
     const tgt = G.enemies.nearest(p.x, p.z, len + 4);
     const a0 = tgt ? Math.atan2(tgt.z - p.z, tgt.x - p.x) : Math.atan2(p.facingZ, p.facingX);
     S.dirOff = -S.dirOff || 1;
     p.pose('attack', 0.35);
-    for (let i = 0; i < n; i++) {
+    if (tgt) p.aimAt(Math.cos(a0), Math.sin(a0), 0.3);
+    for (let i = 0; i < cnt; i++) {
       let T = S.pool.find((q) => !q.active);
-      if (!T) { if (S.pool.length >= 10) break; T = makeTentacle(); S.pool.push(T); }
-      if (T.root.parent !== G.scene) G.scene.add(T.root);
-      T.active = true; T.t = -i * 0.04; T.a = a0 + (i / n) * TAU; T.dir = (i % 2 ? -1 : 1) * S.dirOff; T.hit.clear(); T.wrecked = false;
-      T.root.visible = false;
+      if (!T) { if (S.pool.length >= TMAX) break; T = { hit: new Set(), T: 0.36 }; S.pool.push(T); }
+      T.active = true; T.t = -0.06 - i * 0.04; T.a = a0 + (i / cnt) * TAU; T.dir = (i % 2 ? -1 : 1) * S.dirOff; T.hit.clear(); T.wrecked = false;
     }
     G.audio?.sfx?.('whip');
   },
-  dispose(w) { for (const T of w.state.pool || []) { T.root.parent?.remove(T.root); for (const m of T.mats) m.dispose(); } w.state.pool = []; },
+  dispose(w) { w.state.pool = []; if (tentMesh) { tentMesh.count = 0; tentMesh.parent?.remove(tentMesh); } },
 });
 
 // ---------------------------------------------------------------------------

@@ -1,99 +1,111 @@
-// BRUTUS, the great ape: hulking shoulders, knuckle-walking, magma-cracked
-// stone gauntlets and a glowing ember crest.
+// BRUTUS, the great ape: a barrel of rust-red fur on knuckles, a small head sunk
+// between huge shoulders, and enormous stone fists split by glowing magma cracks.
 import * as THREE from 'three';
-import { makeMats, mesh, pivot, finish, box, limb, cone, sph, dode, ico, sin, cos } from './kit.js';
+import { Atlas, Rig, paint, box, loft, spike, slab, gem, finish, rot, pos, sin, cos, PI } from './kit.js';
+
+function atlas() {
+  const A = new Atlas(23);
+  const P = paint;
+  const fur = (b, d, l) => (c, x, y, w, h, r) => P.fur(c, x, y, w, h, b, d, l, r, 0.45);
+  A.region('fur', 0, 0, 2, 2, fur('#9c3c1c', '#5e1c0e', '#d8683a'));
+  A.region('furD', 2, 0, 1, 1, fur('#6a2412', '#3a0e08', '#a84426'), 0.1);
+  A.region('skin', 3, 0, 1, 1, (c, x, y, w, h, r) => { P.mottle(c, x, y, w, h, '#4a3a44', '#2c2028', '#6a5664', r, 0.1); }, 0.08);
+  A.region('stone', 0, 2, 2, 2, (c, x, y, w, h, r) => { P.mottle(c, x, y, w, h, '#b0a69a', '#6e665c', '#d8d0c4', r, 0.14); P.cracks(c, x, y, w, h, '#ffc040', 7, 18, r); for (let i = 0; i < w; i += 8) P.fill(c, x + i, y, 1, h, '#5c564e'); },
+    (c, x, y, w, h, r) => { P.fill(c, x, y, w, h, '#1a1612'); P.cracks(c, x, y, w, h, '#ff8a20', 7, 18, r); });
+  A.region('ember', 2, 1, 1, 1, (c, x, y, w, h, r) => { P.bands(c, x, y, w, h, ['#fff0a0', '#ffc040', '#ff8020', '#d04010']); },
+    (c, x, y, w, h) => { P.bands(c, x, y, w, h, ['#fff080', '#ffb030', '#ff6a10', '#a02a00']); });
+  A.region('eye', 3, 1, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#fff0a0'); }, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#ffb030'); });
+  A.region('tooth', 2, 2, 1, 1, (c, x, y, w, h) => { P.fill(c, x, y, w, h, '#2a0808'); for (let i = 0; i < w; i += 4) P.fill(c, x + i, y, 3, 5, '#f4ead0'); }, 0.05);
+  A.region('chest', 3, 2, 1, 2, (c, x, y, w, h, r) => { P.mottle(c, x, y, w, h, '#4e3c48', '#2c2028', '#705a6a', r, 0.1); P.fill(c, x + 7, y, 2, h, '#2c2028'); for (let j = 6; j < h; j += 7) P.fill(c, x, y + j, w, 1, '#2c2028'); P.cracks(c, x, y, w, h, '#ff9030', 2, 10, r); },
+    (c, x, y, w, h, r) => { P.cracks(c, x, y, w, h, '#ff6a10', 2, 10, r); });
+  A.region('base', 2, 3, 1, 1, fur('#9c3c1c', '#5e1c0e', '#d8683a'));
+  return A;
+}
+
+const CREST = [[-0.6, 0], [0.6, 0], [0.4, 0.8], [0.15, 0.6], [0, 1.5], [-0.25, 0.65], [-0.45, 0.9]];
 
 export function buildBrutus() {
-  const M = makeMats();
-  const fur = M(0x8a5a44, 0x100604), furD = M(0x5a3a2e, 0x080302), skin = M(0xb89080), stone = M(0x8a8680);
-  const ember = M(0xffa040, 0xff5a10), eye = M(0xffe0a0, 0xff3010), tooth = M(0xf0e8d8);
+  const A = atlas();
+  const R = new Rig(A, { aoH: 3.5 });
   const root = new THREE.Group();
-  const body = pivot(root);
+  const body = new THREE.Group(); root.add(body);
 
-  const hips = pivot(body, -0.9, 2.9, 0);
-  mesh(hips, dode(1.4), furD, null, null, [1.1, 0.9, 1.2]);
-  const torso = pivot(hips, 0.3, 0.4, 0);
-  torso.rotation.z = -0.75;
-  mesh(torso, dode(2.0), fur, [0.2, 2.2, 0], null, [1.05, 1.15, 1.25]);
-  mesh(torso, box(1.0, 2.2, 2.2), skin, [1.5, 1.9, 0], [0, 0, 0.1]); // chest
-  // ember scars on the chest
-  mesh(torso, box(0.15, 1.6, 0.18), ember, [2.02, 2.1, 0.5], [0.4, 0, 0.1]);
-  mesh(torso, box(0.15, 1.3, 0.18), ember, [2.02, 1.8, -0.4], [-0.5, 0, 0.1]);
-  // shoulder mass + crest
-  mesh(torso, dode(1.3), fur, [0.1, 3.4, 1.5], null, [1, 0.9, 0.9]);
-  mesh(torso, dode(1.3), fur, [0.1, 3.4, -1.5], null, [1, 0.9, 0.9]);
-  const crest = [];
-  for (let i = 0; i < 5; i++) crest.push(mesh(torso, cone(0.35, 1.1 - Math.abs(i - 2) * 0.15, 4), ember, [-0.9 + i * 0.25, 3.3 + i * 0.25, 0], [0, 0, 0.5 - i * 0.2]));
-  // head, slung low and forward
-  const head = pivot(torso, 1.4, 3.9, 0);
-  head.rotation.z = 0.7;
-  mesh(head, dode(0.85), furD, [0.2, 0, 0], null, [1, 0.95, 1.05]);
-  mesh(head, box(0.9, 0.75, 1.2), skin, [0.85, -0.2, 0]); // muzzle
-  mesh(head, box(0.45, 0.32, 1.6), furD, [0.6, 0.45, 0]); // brow
-  mesh(head, box(0.15, 0.16, 0.24), eye, [0.85, 0.22, 0.35]);
-  mesh(head, box(0.15, 0.16, 0.24), eye, [0.85, 0.22, -0.35]);
-  const jaw = pivot(head, 0.6, -0.5, 0);
-  mesh(jaw, box(0.8, 0.3, 1.0), skin, [0.3, -0.1, 0]);
-  mesh(jaw, cone(0.09, 0.35, 3), tooth, [0.6, 0.05, 0.35]);
-  mesh(jaw, cone(0.09, 0.35, 3), tooth, [0.6, 0.05, -0.35]);
+  const LEAN = 0.85;
+  const hips = R.bone(null, [-0.7, 2.6, 0]);
+  const torso = R.bone(hips, [0.2, 0.3, 0], [0, 0, -LEAN]);
+  const head = R.bone(torso, [0.75, 3.5, 0], [0, 0, LEAN]);
+  const jaw = R.bone(head, [0.45, -0.35, 0]);
+  const arms = [1, -1].map((sd) => {
+    const up = R.bone(torso, [0.5, 2.95, sd * 2.05], [sd * -0.12, 0, LEAN + 0.35]);
+    const fo = R.bone(up, [0, -2.1, 0], [0, 0, -0.35]);
+    return { sd, up, fo };
+  });
+  const legs = [1, -1].map((sd) => {
+    const th = R.bone(hips, [0, -0.2, sd * 1.05], [0, 0, 0.35]);
+    const sh = R.bone(th, [0, -1.3, 0], [0, 0, -0.5]);
+    return { sd, th, sh };
+  });
 
-  // giant arms with stone gauntlets
-  const arms = [];
-  for (const sd of [1, -1]) {
-    const sh = pivot(torso, 0.3, 3.2, sd * 2.1);
-    mesh(sh, limb(0.85, 0.7, 2.4), fur);
-    const el = pivot(sh, 0, -2.3, 0);
-    mesh(el, limb(0.75, 0.9, 2.0), furD);
-    const fist = pivot(el, 0, -2.2, 0);
-    mesh(fist, dode(0.95), stone, null, null, [1.05, 0.9, 1.0]);
-    mesh(fist, box(0.15, 0.9, 1.3), ember, [0.75, 0.05, 0], [0, 0, 0.2]);
-    mesh(fist, box(1.2, 0.15, 0.15), ember, [0, 0.6, sd * 0.45]);
-    arms.push({ sh, el, fist, sd });
+  // barrel torso with a shoulder hump, chest plate, ember crest
+  R.add(hips, box(2.3, 1.6, 2.6, { bot: { sx: 0.8, sz: 0.8 } }), { uv: 'furD' });
+  R.add(torso, loft([[-0.3, 1.4, 1.5], [1.3, 2.0, 2.0], [2.7, 2.0, 2.35], [3.6, 1.25, 1.7]], 6), { uv: 'fur' });
+  R.add(torso, box(0.5, 2.6, 2.4, { top: { sx: 0.8, sz: 0.85 }, bot: { sz: 0.7 } }), { uv: 'chest', p: [1.75, 1.85, 0], r: [0, 0, -0.08] });
+  [[-1.2, 2.2, 1.0, 0.35], [-0.9, 3.1, 1.15, 0.1], [-0.3, 3.7, 0.9, -0.25]].forEach(([x, y, s, rz]) =>
+    R.add(torso, slab(CREST, 0.6), { uv: 'ember', flat: true, p: [x, y, 0], r: [0, 0, rz + 0.5], s: [s * 1.3, s * 1.35, 1] }));
+  // small head: brow shelf, muzzle, glowing eyes
+  R.add(head, box(1.25, 1.15, 1.3, { top: { sx: 0.8, sz: 0.85, x: -0.15 } }), { uv: 'furD', p: [0.1, 0.25, 0] });
+  R.add(head, box(0.9, 0.75, 1.2, { top: { sx: 0.8 } }), { uv: 'skin', p: [0.75, -0.05, 0] });
+  R.add(head, box(0.55, 0.35, 1.55), { uv: 'skin', p: [0.6, 0.62, 0], r: [0, 0, -0.2] });
+  for (const sd of [1, -1]) R.add(head, gem(0.16), { uv: 'eye', flat: true, p: [0.82, 0.38, sd * 0.33], s: [1, 0.7, 1.2] });
+  R.add(jaw, box(0.9, 0.38, 1.05, { bot: { sx: 0.85 } }), { uv: 'skin', p: [0.35, -0.12, 0] });
+  R.add(jaw, box(0.7, 0.12, 0.9), { uv: 'tooth', flat: true, p: [0.35, 0.1, 0] });
+  // huge arms, forearms swelling into stone fists
+  for (const a of arms) {
+    R.add(a.up, box(1.5, 2.4, 1.5, { bot: { sx: 0.75, sz: 0.75 }, top: { sx: 1.1, sz: 1.1 } }), { uv: 'fur', p: [0, -0.9, 0] });
+    R.add(a.up, box(1.9, 1.0, 1.8, { top: { sx: 0.7, sz: 0.75 } }), { uv: 'fur', p: [0, 0.1, 0] }); // shoulder ball
+    R.add(a.fo, box(1.2, 1.7, 1.25, { bot: { sx: 1.25, sz: 1.25 } }), { uv: 'furD', p: [0, -0.8, 0] });
+    R.add(a.fo, box(2.0, 1.5, 1.95, { top: { sx: 0.85, sz: 0.85 }, bot: { sx: 0.9, sz: 0.9 } }), { uv: 'stone', p: [0.15, -2.15, 0], s: 1.15 });
+    R.add(a.fo, box(1.6, 0.35, 0.35), { uv: 'ember', flat: true, p: [0.2, -1.45, a.sd * 0.85] });
+    for (const k of [-0.55, 0, 0.55]) R.add(a.fo, spike(0.22, 0.45), { uv: 'stone', p: [1.15, -2.0, k], r: [0, 0, -PI / 2] });
+  }
+  // short bowed legs
+  for (const L of legs) {
+    R.add(L.th, box(1.2, 1.5, 1.2, { bot: { sx: 0.75, sz: 0.8 } }), { uv: 'furD', p: [0, -0.6, 0] });
+    R.add(L.sh, box(0.85, 1.0, 0.9), { uv: 'furD', p: [0, -0.45, 0] });
+    R.add(L.sh, box(1.6, 0.45, 1.05, { top: { sx: 0.7 } }), { uv: 'skin', p: [0.3, -1.05, 0] });
   }
 
-  // short legs
-  const legs = [];
-  for (const sd of [1, -1]) {
-    const hip = pivot(hips, 0, -0.4, sd * 1.0);
-    mesh(hip, limb(0.65, 0.5, 1.4), furD);
-    const knee = pivot(hip, 0, -1.3, 0);
-    mesh(knee, limb(0.5, 0.45, 1.1), furD);
-    mesh(knee, box(1.3, 0.4, 0.9), skin, [0.3, -1.15, 0]);
-    legs.push({ hip, knee, sd });
-  }
+  const built = R.build();
+  let side = 1, lastN = 0, wasWind = 0;
 
-  let punch = 0, side = 1, lastAtk = 0;
-  return finish(root, body, M, (c) => {
-    const { s, ph, t, atk, spc, dt } = c;
+  return finish(root, body, built, (c) => {
+    const { s, ph, t, atk, wind, hit, spw, spc, atkN } = c;
+    if (atkN !== lastN) { lastN = atkN; side = -side; }
+    if (wasWind && !wind) c.squash(0.35); // fist lands
+    wasWind = wind;
     const br = sin(t * 1.8) * 0.05;
-    // alternate fists every attack pulse
-    if (c.p && c.p.attackT > 0 && lastAtk <= 0) side = -side;
-    lastAtk = c.p ? c.p.attackT : 0;
-    punch = atk;
-    torso.rotation.z = -0.75 + br - s * 0.12 - spc * 0.25 + punch * 0.15;
-    hips.position.y = 2.9 + Math.abs(sin(ph)) * 0.35 * s;
-    torso.rotation.y = sin(ph) * 0.12 * s + punch * side * 0.25;
-    head.rotation.z = 0.7 + spc * 0.3 - punch * 0.1;
-    jaw.rotation.z = -(0.08 + spc * 0.6 + punch * 0.3);
-    for (const A of arms) {
-      const swing = sin(ph + (A.sd > 0 ? 0 : Math.PI));
-      let shz = 1.0 + swing * 0.6 * s + br;
-      let elz = 0.2 - Math.max(0, swing) * 0.3 * s;
-      if (A.sd === side) { shz += punch * 1.3; elz -= punch * 0.1; } // slam down in front
-      // rampage: both arms forward like a battering ram
-      shz += spc * 1.2; elz += spc * 0.3;
-      A.sh.rotation.z = shz;
-      A.el.rotation.z = elz;
-      A.sh.rotation.x = A.sd * (0.12 - spc * 0.2);
+    const step = sin(ph);
+    pos(hips, 0, Math.abs(step) * 0.35 * s - spw * 0.3 + spc * -0.4, 0);
+    // chest-beat wind-up for Rampage: rear up, arms alternate
+    const rear = spw * 0.75 - spc * 0.2;
+    rot(torso, 0, step * 0.12 * s + (wind + hit) * side * 0.25, br - s * 0.1 + rear - hit * 0.12 + wind * 0.15);
+    rot(head, 0, 0, spw * -0.4 + spc * 0.25 - hit * 0.1);
+    rot(jaw, 0, 0, -(0.06 + spw * 0.7 + spc * 0.5 + hit * 0.3));
+    const beat = spw > 0 ? (Math.floor(t * 9) % 2 ? 1 : -1) : 0;
+    for (const a of arms) {
+      const sw = sin(ph + (a.sd > 0 ? 0 : PI));
+      let z = sw * 0.6 * s + br, fz = -Math.max(0, sw) * 0.3 * s, x = 0;
+      if (a.sd === side) { z += wind * 2.3 + hit * 0.5; fz -= wind * 0.9; } // haymaker: overhead, then down
+      if (spw > 0) { z += 1.4 + (beat === a.sd ? 0.6 : 0); fz -= 1.2; x = -a.sd * 0.6; }
+      z += spc * 1.1; fz += spc * 0.2;
+      rot(a.up, x, 0, z);
+      rot(a.fo, 0, 0, fz);
     }
     for (const L of legs) {
-      const a = sin(ph + (L.sd > 0 ? Math.PI : 0));
-      L.hip.rotation.z = 0.2 + a * 0.6 * s;
-      L.knee.rotation.z = -0.3 - Math.max(0, cos(ph + (L.sd > 0 ? Math.PI : 0))) * 0.6 * s;
+      const a = sin(ph + (L.sd > 0 ? PI : 0));
+      rot(L.th, 0, 0, a * 0.55 * s - spw * 0.3);
+      rot(L.sh, 0, 0, -Math.max(0, cos(ph + (L.sd > 0 ? PI : 0))) * 0.6 * s + spw * 0.3);
     }
-    const e = 0.8 + 0.2 * sin(t * 5) + spc * 0.6 + punch * 0.3;
-    ember.emissive.setRGB(1.0 * e, 0.35 * e, 0.06 * e);
-    ember.userData.baseEmissive.copy(ember.emissive);
-    for (let i = 0; i < crest.length; i++) crest[i].scale.y = 1 + spc * 0.4 * (0.5 + 0.5 * sin(t * 20 + i));
-  }, { shadow: 3.4, baseSpeed: 10.5, walkFreq: 1.6 });
+    c.glow = 1 + 0.2 * sin(t * 5) + hit * 0.6 + spw * 0.8 + spc * 0.8;
+  }, { shadow: 3.4, baseSpeed: 10.5, walkFreq: 1.6, portrait: { bone: head, off: [0.3, 0.0, 0], dist: 5.2, yaw: 0.5, up: 0.2 } });
 }

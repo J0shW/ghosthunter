@@ -44,7 +44,7 @@ const pl = () => G.player;
 
 // ------------------------------------------------------------------ phase 1
 registerEnemy({
-  id: 'infantry', name: 'Rifleman', hp: 8, speed: 3.8, r: 0.7, xp: 1, damage: 4, capacity: 420, score: 10,
+  id: 'infantry', name: 'Rifleman', ja: '小銃兵', hp: 8, speed: 3.8, r: 0.7, xp: 1, damage: 4, capacity: 420, score: 10,
   parts: part(GEO.infantry),
   init(e) { e.data.cd = rnd(1.5, 3.5); e.data.burst = 0; },
   think(e, dt) {
@@ -63,7 +63,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'jeep', name: 'Raider Jeep', hp: 20, speed: 8.5, r: 1.3, xp: 2, damage: 7, contactCooldown: 1, capacity: 80, mass: 2, score: 20,
+  id: 'jeep', name: 'Raider Jeep', ja: '強襲ジープ', hp: 20, speed: 8.5, r: 1.3, xp: 2, damage: 7, contactCooldown: 1, capacity: 80, mass: 2, score: 20,
   parts: part(GEO.jeep),
   init(e) { e.data.over = 0; },
   think(e, dt) {
@@ -77,7 +77,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'truck', name: 'Supply Truck', hp: 45, speed: 6.5, r: 1.7, xp: 3, damage: 6, contactCooldown: 1, capacity: 30, mass: 3, score: 40,
+  id: 'truck', name: 'Supply Truck', ja: '補給トラック', hp: 45, speed: 6.5, r: 1.7, xp: 3, damage: 6, contactCooldown: 1, capacity: 30, mass: 3, score: 40,
   parts: part(GEO.truck),
   init(e, o) { e.data.hx = o.dirX ?? 1; e.data.hz = o.dirZ ?? 0; e.data.dist = 0; },
   think(e, dt) {
@@ -94,7 +94,7 @@ registerEnemy({
 
 // ------------------------------------------------------------------ phase 2
 registerEnemy({
-  id: 'rocket', name: 'Rocket Trooper', hp: 14, speed: 3, r: 0.75, xp: 2, damage: 4, capacity: 160, score: 18,
+  id: 'rocket', name: 'Rocket Trooper', ja: 'ロケット兵', hp: 14, speed: 3, r: 0.75, xp: 2, damage: 4, capacity: 160, score: 18,
   parts: part(GEO.rocket),
   init(e) { e.data.cd = rnd(2, 4); e.data.aim = 0; },
   think(e, dt) {
@@ -119,7 +119,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'riot', name: 'Riot Shield', hp: 32, speed: 3.2, r: 0.9, xp: 2, damage: 6, capacity: 160, mass: 2.5, score: 20,
+  id: 'riot', name: 'Riot Shield', ja: '盾兵', hp: 32, speed: 3.2, r: 0.9, xp: 2, damage: 6, capacity: 160, mass: 2.5, score: 20,
   parts: part(GEO.riot),
   init(e) { e.data.bash = 0; e.data.cd = 2; },
   think(e, dt) {
@@ -145,7 +145,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'tank', name: 'Battle Tank', hp: 90, speed: 2.4, r: 2.0, xp: 6, damage: 10, contactCooldown: 1, capacity: 70, mass: 5, score: 60,
+  id: 'tank', name: 'Battle Tank', ja: '戦車', hp: 90, speed: 2.4, r: 2.0, xp: 6, damage: 10, contactCooldown: 1, capacity: 70, mass: 5, score: 60,
   parts: part(GEO.tank),
   init(e) { e.armor = 0.2; e.data.cd = rnd(2, 4); e.data.aim = 0; },
   think(e, dt) {
@@ -169,7 +169,7 @@ registerEnemy({
 
 // ------------------------------------------------------------------ phase 3
 registerEnemy({
-  id: 'flamer', name: 'Flamethrower', hp: 24, speed: 4.2, r: 0.8, xp: 2, damage: 5, capacity: 140, score: 22,
+  id: 'flamer', name: 'Flamethrower', ja: '火炎放射兵', hp: 24, speed: 4.2, r: 0.8, xp: 2, damage: 5, capacity: 140, score: 22,
   parts: part(GEO.flamer),
   init(e) { e.data.cd = 1.5; e.data.wind = 0; e.data.spray = 0; },
   think(e, dt) {
@@ -193,7 +193,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'gunship', name: 'Gunship', hp: 70, speed: 6, r: 2.2, xp: 7, damage: 0, air: true, height: 7, capacity: 40, mass: 3, score: 70,
+  id: 'gunship', name: 'Gunship', ja: '攻撃ヘリ', hp: 70, speed: 6, r: 2.2, xp: 7, damage: 0, air: true, height: 7, capacity: 40, mass: 3, score: 70,
   parts: part(GEO.gunship),
   init(e) { e.data.cd = rnd(2, 3); e.data.side = G.rng.sign(); e.data.burst = 0; },
   think(e, dt) {
@@ -219,7 +219,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'drone', name: 'Kamikaze Drone', hp: 3, speed: 7, r: 0.55, xp: 1, damage: 0, air: true, height: 3.2, capacity: 220, mass: 0.6, score: 8,
+  id: 'drone', name: 'Kamikaze Drone', ja: '自爆ドローン', hp: 3, speed: 7, r: 0.55, xp: 1, damage: 0, air: true, height: 3.2, capacity: 220, mass: 0.6, score: 8,
   parts: part(GEO.drone),
   init(e) { e.data.fuse = -1; e.data.ph = G.rng.next() * 6.28; },
   think(e, dt) {
@@ -241,7 +241,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'medic', name: 'Field Medic', hp: 18, speed: 3.8, r: 0.7, xp: 3, damage: 3, capacity: 60, score: 30,
+  id: 'medic', name: 'Field Medic', ja: '衛生兵', hp: 18, speed: 3.8, r: 0.7, xp: 3, damage: 3, capacity: 60, score: 30,
   parts: part(GEO.medic),
   init(e) { e.data.cd = 2; },
   think(e, dt) {
@@ -264,7 +264,7 @@ registerEnemy({
 
 // ------------------------------------------------------------------ phase 4
 registerEnemy({
-  id: 'jet', name: 'Strike Jet', hp: 35, speed: 36, r: 1.8, xp: 4, damage: 0, air: true, height: 9, capacity: 24, mass: 2, score: 50,
+  id: 'jet', name: 'Strike Jet', ja: '攻撃機', hp: 35, speed: 36, r: 1.8, xp: 4, damage: 0, air: true, height: 9, capacity: 24, mass: 2, score: 50,
   parts: part(GEO.jet),
   // opts: { tx, tz } lane centre, { mode: 'bomb'|'strafe' }, { delay } extra warn time
   init(e, o = {}) {
@@ -296,7 +296,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'artillery', name: 'Self-Propelled Gun', hp: 50, speed: 2.2, r: 1.9, xp: 6, damage: 6, capacity: 40, mass: 4, score: 60,
+  id: 'artillery', name: 'Self-Propelled Gun', ja: '自走砲', hp: 50, speed: 2.2, r: 1.9, xp: 6, damage: 6, capacity: 40, mass: 4, score: 60,
   parts: part(GEO.artillery),
   init(e) { e.data.cd = rnd(2.5, 4); e.armor = 0.1; },
   think(e, dt) {
@@ -319,7 +319,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'mech', name: 'Mech Walker', hp: 170, speed: 2.8, r: 1.7, xp: 10, damage: 12, contactCooldown: 1, capacity: 40, mass: 6, score: 90,
+  id: 'mech', name: 'Mech Walker', ja: '歩行戦車', hp: 170, speed: 2.8, r: 1.7, xp: 10, damage: 12, contactCooldown: 1, capacity: 40, mass: 6, score: 90,
   parts: part(GEO.mech),
   init(e) { e.armor = 0.15; e.data.cd = rnd(2, 4); e.data.stomp = 0; e.data.scd = 2; },
   think(e, dt) {
@@ -346,7 +346,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'engineer', name: 'Shield Engineer', hp: 20, speed: 3.6, r: 0.7, xp: 3, damage: 3, capacity: 60, score: 30,
+  id: 'engineer', name: 'Shield Engineer', ja: '工兵', hp: 20, speed: 3.6, r: 0.7, xp: 3, damage: 3, capacity: 60, score: 30,
   parts: part(GEO.engineer),
   init(e) { e.data.cd = 1.5; },
   think(e, dt) {
@@ -370,7 +370,7 @@ registerEnemy({
 });
 
 registerEnemy({
-  id: 'apc', name: 'Troop Carrier', hp: 130, speed: 3.4, r: 2.1, xp: 8, damage: 8, contactCooldown: 1, capacity: 30, mass: 5, score: 80,
+  id: 'apc', name: 'Troop Carrier', ja: '装甲兵員輸送車', hp: 130, speed: 3.4, r: 2.1, xp: 8, damage: 8, contactCooldown: 1, capacity: 30, mass: 5, score: 80,
   parts: part(GEO.apc),
   init(e) { e.armor = 0.2; e.data.cd = rnd(1.5, 3); e.data.drops = 0; e.data.gcd = 2; },
   think(e, dt) {
@@ -390,7 +390,7 @@ registerEnemy({
 
 // ------------------------------------------------------------------ phase 5
 registerEnemy({
-  id: 'sniper', name: 'Sniper', hp: 14, speed: 3, r: 0.7, xp: 4, damage: 3, capacity: 40, score: 40,
+  id: 'sniper', name: 'Sniper', ja: '狙撃兵', hp: 14, speed: 3, r: 0.7, xp: 4, damage: 3, capacity: 40, score: 40,
   parts: part(GEO.sniper),
   init(e) { e.data.cd = rnd(2, 4); e.data.aim = 0; },
   think(e, dt) {
