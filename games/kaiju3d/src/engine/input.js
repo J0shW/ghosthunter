@@ -66,22 +66,38 @@ export function createInput() {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => keys.clear());
+  addEventListener('blur', () => { keys.clear(); releaseAll(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+  addEventListener('pagehide', releaseAll);
 
   // touch joystick: any pointer that starts on the canvas (not on a UI button)
+  // iOS can drop the pointerup (notification banners, edge swipes, the host app grabbing
+  // the touch), which used to leave the stick held in one direction for good. So: a new
+  // primary touch always takes over a stale stick, releases are also caught on window and
+  // through touchend, and leaving the page or opening a menu lets go.
   const canvas = document.getElementById('game');
+  function releaseStick() { const s = input.stick; s.active = false; s.id = null; }
+  function releaseAll() { releaseStick(); for (const b of [...held]) if (!b.startsWith('pad')) held.delete(b); document.querySelectorAll('[data-btn].down').forEach((n) => n.classList.remove('down')); }
+  input.releaseAll = releaseAll;
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const s = input.stick;
-    if (s.active) return;
+    // a second finger while the stick is really held is ignored; a primary touch means
+    // no other finger is down, so whatever the stick thinks it holds is stale
+    if (s.active && !e.isPrimary && s.id !== e.pointerId) return;
     s.active = true; s.id = e.pointerId; s.ox = s.x = e.clientX; s.oy = s.y = e.clientY;
     input.lastDevice = e.pointerType === 'touch' ? 'touch' : input.lastDevice;
-    canvas.setPointerCapture?.(e.pointerId);
+    try { canvas.setPointerCapture?.(e.pointerId); } catch (err) { /* window listeners still see the release */ }
     e.preventDefault();
   });
   canvas.addEventListener('pointermove', (e) => { const s = input.stick; if (s.active && e.pointerId === s.id) { s.x = e.clientX; s.y = e.clientY; } });
   const end = (e) => { const s = input.stick; if (e.pointerId === s.id) { s.active = false; s.id = null; } };
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, end);
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, end, true);
+  // belt and braces: when the last finger leaves the screen nothing can be held
+  const touchEnd = (e) => { if (!e.touches || e.touches.length === 0) releaseStick(); };
+  addEventListener('touchend', touchEnd, true);
+  addEventListener('touchcancel', touchEnd, true);
 
   // UI buttons: elements with data-btn fire presses; data-hold keeps them held
   document.addEventListener('pointerdown', (e) => {
@@ -91,8 +107,9 @@ export function createInput() {
     input.press(b.dataset.btn);
     held.add(b.dataset.btn);
     b.classList.add('down');
-    const up = () => { held.delete(b.dataset.btn); b.classList.remove('down'); removeEventListener('pointerup', up); };
+    const up = () => { held.delete(b.dataset.btn); b.classList.remove('down'); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
     addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
   });
   document.addEventListener('touchmove', (e) => { if (e.target.closest?.('.scroll')) return; e.preventDefault(); }, { passive: false });
   document.addEventListener('contextmenu', (e) => e.preventDefault());

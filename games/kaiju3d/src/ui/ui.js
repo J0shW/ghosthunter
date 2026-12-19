@@ -933,6 +933,7 @@ export function createUI(startRun) {
     shown = st;
     if (st !== 'play' && st !== 'paused') G.input?.clearPresses?.();
     if (st !== prev) { banishMode = false; showSettings = false; quitArm = false; navI = 0; armed = -1; }
+    if (st !== prev && st !== 'play') G.input?.releaseAll?.(); // menus let go of the stick
     setClass(hud, 'show', st === 'play' || st === 'paused' || st === 'levelup' || st === 'chest');
     setClass(hud, 'dim', st !== 'play');
     root.dataset.state = st;
