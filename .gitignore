@@ -1,1 +1,4 @@
 log.p8l
+build/
+**/tests/.home/
+__pycache__/

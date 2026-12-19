@@ -1,0 +1,5 @@
+{
+  "title": "Ghost Hunter",
+  "description": "Ghost Hunter, a PICO-8 minesweeper-style puzzle game in a handheld-console style player. Move a cursor over a grid of graves to find friendly ghosts and avoid curses, using the touch d-pad and O and X buttons or the keyboard. A retro fantasy console game.",
+  "theme": {"bg": "#1d1530", "case": "#2e2248", "edge": "#46356b", "key": "#110c1d", "ink": "#e9e2ff", "dim": "#9b8cc4", "o": "#ff77a8", "x": "#29adff"}
+}
