@@ -760,7 +760,7 @@ export function createUI(startRun) {
     </div>`;
   }
 
-  // ----- level up / chest: RPG list + description box
+  // ----- level up / chest: RPG list, every row shows its full description (one tap picks)
   function choiceInfo(c) {
     const evo = c.type === 'evolve' || c.type === 'evolution';
     let cur = 0, max = 1;
@@ -787,9 +787,11 @@ export function createUI(startRun) {
         <p class="dn">${esc(c.name)}${isNew ? '' : ` <span class="lvl">LV ${cur} &gt; ${cur + 1}</span>`}</p>
         <p>${esc(c.desc)}</p>${tags ? `<div class="tags">${tags}</div>` : ''}
         <p class="hint"><i class="pg x"></i><span class="h0">${banishMode ? 'BANISH FOR THIS RUN' : 'TAKE THIS'}</span><span class="h1">TAP AGAIN TO ${banishMode ? 'BANISH' : 'CONFIRM'}</span></p>`;
-      return `<button class="mi crow r-${rarity}" data-nav data-two data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${RARITY_COL[rarity] || RARITY_COL.common}">
+      const rc = RARITY_COL[rarity] || RARITY_COL.common;
+      return `<button class="mi crow r-${rarity}" data-nav data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${rc}">
         <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
-        <span class="mt"><b>${esc(c.name)}</b><span class="sub">${isNew ? '<em class="new">NEW</em>' : `<em class="lv">LV${cur + 1}</em>`}${evo ? '' : pips(max, cur, cur)}</span></span>
+        <span class="mt"><b>${esc(c.name)}</b><span class="sub">${isNew ? '<em class="new">NEW</em>' : `<em class="lv">LV${cur + 1}</em>`}${evo ? '' : pips(max, cur, cur)}<span class="rt" style="color:${rc}">${typeLbl}${evo ? '' : ' / ' + rarity.toUpperCase()}</span></span>
+          <span class="cd">${esc(c.desc || '')}</span></span>
         <span class="key">${i + 1}</span></button>`;
     }).join('');
     const cost = typeof pr.rerollCost === 'function' ? pr.rerollCost() : pr.rerollCost;
@@ -815,8 +817,7 @@ export function createUI(startRun) {
       ${anim}
       <div class="ocontent">
         ${head}
-        ${win('wlist olist', rows + (cmd.length ? `<div class="sep"></div><div class="hrow">${cmd.join('')}</div>` : ''), banishMode ? 'red' : 'win')}
-        ${win('desc', '<div class="dbox"></div>')}
+        ${win('wlist olist', `<div class="crows">${rows}</div>` + (cmd.length ? `<div class="sep"></div><div class="hrow">${cmd.join('')}</div>` : ''), banishMode ? 'red' : 'win')}
         ${prompts([['d', 'MOVE'], ['x', 'CONFIRM'], ...(chest ? [] : [['t', 'REROLL', 'reroll'], ['s', 'BANISH', 'banish']])])}
       </div>
     </div>`;
@@ -1053,6 +1054,7 @@ export function createUI(startRun) {
       if (i >= 0) { navI = i; applyNav(); }
     }
     if (!b) return;
+    if (b.dataset.act === 'choose' && G.state === 'levelup' && G.time - offerOpenT < 0.35) return;
     if (b.classList.contains('dis') && b.dataset.act !== 'banish') { sfx('error'); return; }
     doAct(b, e);
   });
