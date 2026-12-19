@@ -10,6 +10,8 @@
 // Interface (unchanged):
 //   G.audio.sfx(name, opts)   opts: { vol, pitch, size, x, z, combo, id }
 //   G.audio.music(track|null) 'title' | 'run' | 'boss' | 'over' | 'win'
+//                             ('run' plays the radio pick: city groove 'run' or night drive 'night',
+//                              settings.radio 0 AUTO / 1 CITY / 2 NIGHT; emits 'musicChange' on a switch)
 //   G.audio.unlock()          called automatically on the first pointer/key gesture
 //   G.audio.setVolumes()      re-read G.save.settings.sfx / .music (0..1)
 //   G.audio.sting(name)       'flash' | 'alert' | 'breaking' | 'onair' | 'offair' | 'fanfare'
@@ -205,6 +207,20 @@ export function createAudio() {
       }
     }, 12);
     B.sub = buf(1.6, (d, n) => { for (let i = 0; i < n; i++) { const t = i / SR; d[i] = (Math.sin(TAU * 55 * t) + 0.18 * Math.sin(TAU * 110 * t)) * 0.7 * att(t, 0.01) * Math.exp(-t * 1.1); } }, 12);
+    B.bigsnare = buf(0.62, (d, n) => { // 80s gated-reverb snare
+      sweep(d, n, { f0: 210, f1: 160, amp: 0.45, dec: 18, sw: 0.06 });
+      nz(d, n, { f0: 6500, f1: 2400, hp: 700, amp: 0.8, env: (t) => att(t, 0.001) * (t < 0.3 ? 0.55 + 0.45 * Math.exp(-t * 30) : 0.55 * Math.exp(-(t - 0.3) * 40)) });
+    }, 10);
+    B.outlead = buf(1.6, (d, n) => { // detuned saw lead with delayed vibrato, C5
+      let p1 = 0, p2 = 0, p3 = 0, y = 0, y2 = 0; const k = lpK(2600);
+      for (let i = 0; i < n; i++) {
+        const t = i / SR, vib = 1 + (t > 0.2 ? 0.006 * Math.sin(TAU * 5.2 * t) * Math.min(1, (t - 0.2) * 3) : 0);
+        p1 += 523.25 * vib / SR; p2 += 523.25 * 1.007 * vib / SR; p3 += 261.63 * vib / SR;
+        const v = saw(p1) * 0.4 + saw(p2) * 0.4 + sq(p3, 0.5) * 0.2;
+        y += k * (v - y); y2 += k * (y - y2);
+        d[i] = y2 * 0.55 * att(t, 0.012) * (0.75 + 0.25 * Math.exp(-t * 3));
+      }
+    }, 11);
     B.shaker = buf(0.09, (d, n) => nz(d, n, { f0: 11000, hp: 5200, amp: 0.55, env: (t) => att(t, 0.012) * Math.exp(-t * 45) }), 9);
     B.ep = buf(2.0, (d, n) => { fm(d, n, { f: 261.63, i0: 1.5, i1: 0.15, idec: 2.6, amp: 0.55, dec: 1.1 }); sweep(d, n, { f0: 261.63 * 14, amp: 0.08, dec: 30 }); }, 12);
     B.brass = buf(1.0, (d, n) => sawStack(d, n, { f: 261.63, amp: 0.75, a: 0.014, dec: 3, sus: 0.6, lp0: 3800, lp1: 1300, lpd: 5 }), 10);
@@ -314,7 +330,7 @@ export function createAudio() {
     src.stop(t + len + 0.02);
     return len;
   }
-  const BASE = { synbass: 33, sub: 33, bass: 33, ep: 60, brass: 60, lead: 72, pad: 60, bell: 72, orch: 48, blip: 84, tom: 50 };
+  const BASE = { outlead: 72, synbass: 33, sub: 33, bass: 33, ep: 60, brass: 60, lead: 72, pad: 60, bell: 72, orch: 48, blip: 84, tom: 50 };
   const note = (inst, m, t, vol, out, cut = 0) => play(inst, t, mtof(m) / mtof(BASE[inst] ?? 60), vol, out, cut);
 
   // ---------- sfx definitions: (t, o, out) -> duration ----------
@@ -492,6 +508,12 @@ export function createAudio() {
     title: { bpm: 84, swing: 0.14, verb: 0.55, bars: ROYAL, mel: ROYAL_MEL },
     // run: deep, groovy neon-night city pop / future funk, layered by intensity
     run: { bpm: 104, swing: 0.1, verb: 0.3, bars: ROYAL, mel: ROYAL_MEL },
+    // night: original dark outrun / night-drive theme. Bbm - Gbmaj7 - Dbadd9 - Ab, two bars each
+    night: { bpm: 94, swing: 0, verb: 0.42, bars: [
+      [[0, 34, [53, 58, 61, 65]]], [[0, 34, [53, 58, 61, 65]]], [[0, 30, [54, 58, 61, 65]]], [[0, 30, [54, 58, 61, 65]]],
+      [[0, 37, [56, 61, 63, 65]]], [[0, 37, [56, 61, 63, 65]]], [[0, 32, [56, 60, 63, 68]]], [[0, 32, [56, 60, 63, 67]], [8, 32, [56, 60, 63, 65]]]],
+      mel: [[[0, 77, 6], [6, 73, 2], [8, 72, 8]], [[0, 73, 4], [4, 72, 4], [8, 70, 8]], [[0, 70, 6], [6, 73, 2], [8, 77, 8]], [[0, 75, 8], [8, 73, 8]],
+        [[0, 77, 6], [6, 75, 2], [8, 73, 8]], [[0, 80, 8], [8, 77, 8]], [[0, 75, 6], [6, 72, 2], [8, 75, 8]], [[0, 77, 12], [12, 75, 4]]] },
     // boss: driving D minor, Dm - Bb - C - A7
     boss: { bpm: 132, swing: 0, verb: 0.2, bars: [
       [[0, 38, [62, 65, 69]]], [[0, 34, [62, 65, 70]]], [[0, 36, [60, 64, 67]]], [[0, 33, [61, 64, 67, 69]]]],
@@ -564,6 +586,26 @@ export function createAudio() {
       if (I > 0.7) melAt(0.14, 'lead', 0);
       else if (I > 0.45 && loop % 2 === 1) melAt(0.12, 'bell', 0);
       if (I > 0.9 && st === 0 && bar === 0) note('orch', 42 + 12, t, 0.3, out);
+    } else if (name === 'night') {
+      const I = runIntensity(); c.I = I;
+      // drums: straight, heavy; big gated snare on 2 and 4
+      if (st === 0 || st === 8 || (I > 0.5 && st === 10 && bar % 2 === 1)) { play('kick', t, 0.9, 0.75, out); duckKick(t, 0.55); }
+      if (I > 0.14 && (st === 4 || st === 12)) play('bigsnare', t, 1, 0.5, out);
+      if (st % 2 === 0) play('hatC', t, 0.9, st % 4 === 2 ? 0.13 : 0.07, out);
+      if (I > 0.6 && st % 2 === 1) play('hatC', t, 1, 0.05, out);
+      if (I > 0.85 && bar % 4 === 3 && st >= 12) play('tom', t, [1.3, 1.15, 1, 0.85][st - 12], 0.4, out);
+      // pulsing 8th-note bass, accent on the beat, octave lift at the end of each bar pair
+      if (st % 2 === 0) note('synbass', root + (bar % 2 === 1 && st >= 12 ? 12 : 0), t, st % 4 === 0 ? 0.5 : 0.36, out, sp * 1.5);
+      if (changed && bar % 2 === 0) note('sub', root, t, 0.32, out, sp * 28);
+      // wide pad held over each two-bar chord
+      if (changed && (bar % 2 === 0 || cs === 8)) for (const m of voicing) note('pad', m, t, 0.07, pump, sp * (cs === 8 ? 8 : 31));
+      if (changed && bar % 2 === 0) note('pad', voicing[0] - 12, t, 0.05, pump, sp * 31);
+      // shimmering 16th arpeggio over chord tones
+      if (I > 0.4) { const arp = [0, 1, 2, 3, 2, 1]; const m = voicing[arp[st % arp.length]] + 12; note('lead', m, t, 0.045 + I * 0.03, lead, sp * 0.8); }
+      // the saw lead sings the melody
+      if (I > 0.62) melAt(0.13, 'outlead', 0, 0.95);
+      else if (I > 0.3 && loop % 2 === 1) melAt(0.1, 'outlead', -12, 0.95);
+      if (I > 0.9 && st === 0 && bar === 0) note('orch', 46, t, 0.3, out);
     } else if (name === 'boss') {
       if (st % 4 === 0) { play('kick', t, 1, 0.7, out); duckKick(t, 0.45); }
       if (st === 4 || st === 12) { play('snare', t, 1, 0.45, out); play('clap', t, 1, 0.25, pump); }
@@ -595,6 +637,10 @@ export function createAudio() {
     const want = ((G.state === 'paused' || G.state === 'levelup' || G.state === 'chest') ? 0.45 : 1) * (ctx.currentTime < stingDuckUntil ? 0.45 : 1);
     if (want !== duck) { duck = want; audio.setVolumes(); }
     updateRotor();
+    if (wantTrack === 'run' && cur) {
+      const tg = resolve('run');
+      if (cur.name !== tg) { startTrack(tg); G.events?.emit?.('musicChange', tg); }
+    }
     if (!cur) return;
     const ahead = ctx.currentTime + 0.12;
     while (cur.next < ahead) {
@@ -605,6 +651,14 @@ export function createAudio() {
       cur.next += cur.step % 2 === 0 ? sp + sw : sp - sw;
       cur.step++;
     }
+  }
+
+  // the run's "radio": 0 AUTO (city groove, night drive from 7:00), 1 CITY, 2 NIGHT
+  const RADIO_AUTO_AT = 420;
+  function resolve(name) {
+    if (name !== 'run') return name;
+    const r = +(settings().radio ?? 0);
+    return r === 1 ? 'run' : r === 2 ? 'night' : ((G.run?.time || 0) >= RADIO_AUTO_AT ? 'night' : 'run');
   }
 
   function startTrack(name) {
@@ -640,13 +694,13 @@ export function createAudio() {
     names: Object.keys(SFX),
     _debug: { get samples() { return S; }, get master() { return master; } }, // test hook (tools)
     music(name) {
-      if (name === wantTrack && (cur?.name === name || !ctx)) return;
+      if (name === wantTrack && (cur?.name === resolve(name) || !ctx)) return;
       wantTrack = name || null;
-      if (ctx && ctx.state === 'running') startTrack(wantTrack);
+      if (ctx && ctx.state === 'running') startTrack(resolve(wantTrack));
     },
     unlock() {
       if (!init()) return;
-      const go = () => { if (wantTrack && cur?.name !== wantTrack) startTrack(wantTrack); };
+      const go = () => { if (wantTrack && cur?.name !== resolve(wantTrack)) startTrack(resolve(wantTrack)); };
       if (ctx.state !== 'running') ctx.resume().then(go).catch(() => {}); else go();
     },
     setVolumes() {

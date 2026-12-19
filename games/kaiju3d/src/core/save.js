@@ -9,7 +9,7 @@ const DEFAULTS = {
   seenItems: [],               // item/weapon ids ever picked (for the codex)
   biomass: 0,                  // meta currency (banked after each run)
   lab: {},                     // labUpgradeId -> level (content/lab.js)
-  settings: { sfx: 0.8, music: 0.5, shake: 1, damageNumbers: true, quality: 'auto', crt: true },
+  settings: { sfx: 0.8, music: 0.5, shake: 1, damageNumbers: true, quality: 'auto', crt: true, radio: 0 },
 };
 
 export function loadSave() {

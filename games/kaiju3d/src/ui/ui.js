@@ -478,6 +478,10 @@ export function createUI(startRun) {
     lowerThird('SUPPLY DROP: CRATE ON THE GROUND', '補給物資 ・ 回収せよ', 'SUPPLY', 'supply', glyphIcon('crate', '#ffd400'));
     news('SUPPLY CRATE SIGHTED. FOLLOW THE YELLOW MARKER', '補給物資', true);
   });
+  ev.on('musicChange', (tg) => {
+    if (!G.run || G.state !== 'play') return;
+    lowerThird(`NOW PLAYING: ${tg === 'night' ? 'MIDNIGHT EXPRESSWAY' : 'NEON GROOVE'}`, tg === 'night' ? '真夜中の高速道路' : 'ネオン・グルーヴ', 'FM 8', 'info', glyphIcon('sound', '#f4f1e8'));
+  });
   ev.on('landmarkSpotted', (lm) => {
     if (!G.run || G.state !== 'play') return;
     lowerThird(`LANDMARK: ${(lm?.name || 'TARGET').toUpperCase()}`, `${lm?.ja || '名所'} ・ 破壊せよ`, 'BONUS', 'evo', glyphIcon('antenna', '#ff5ad0'));
@@ -628,6 +632,7 @@ export function createUI(startRun) {
     const row = (key, en, jaTxt, right, kind) => `<div class="mi orow" data-nav data-opt="${key}" data-kind="${kind}"><span class="mt"><b>${en}</b><span class="ja">${jaTxt}</span></span><span class="mr">${right}</span></div>`;
     return row('sfx', 'SOUND FX', '効果音', bar('sfx', 0.8), 'bar')
       + row('music', 'MUSIC', '音楽', bar('music', 0.5), 'bar')
+      + row('radio', 'RADIO', 'ラジオ', words('radio', [[0, 'AUTO'], [1, 'CITY'], [2, 'NIGHT']], s.radio ?? 0), 'w')
       + row('shake', 'SHAKE', '画面振動', words('shake', [[0, 'OFF'], [0.5, 'LOW'], [1, 'FULL']], s.shake ?? 1), 'w')
       + row('damageNumbers', 'DAMAGE', 'ダメージ表示', words('damageNumbers', [[true, 'ON'], [false, 'OFF']], s.damageNumbers ?? true), 'w')
       + row('crt', 'CRT', 'ブラウン管', words('crt', [[true, 'ON'], [false, 'OFF']], crtOn()), 'w');

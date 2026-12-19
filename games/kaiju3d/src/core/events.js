@@ -25,6 +25,7 @@
 //  'landmarkBuff'    (kind, secs)            'power' | 'blessing' buff granted
 //  'broadcastCut'    (lm)                    the KTV tower fell
 //  'playerWater'     (inWater)               player entered / left water
+//  'musicChange'     (track)                 the run radio switched ('run' | 'night')
 //  'labBought'     (id, level)             meta upgrade bought in the Lab
 
 export class Events {
