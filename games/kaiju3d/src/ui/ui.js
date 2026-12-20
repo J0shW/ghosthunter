@@ -232,7 +232,8 @@ export function createUI(startRun) {
       const w = list[i];
       if (!w) { html += '<div class="slot empty"></div>'; continue; }
       const max = w.level >= (w.def.maxLevel || 8);
-      html += `<div class="slot${max ? ' max' : ''}${w.def.evolved ? ' evo' : ''}">${img(weaponIcon(w.id, w.def))}<span class="wl">${max ? 'M' : w.level}</span></div>`;
+      const ready = !!G.progression?.evolutionReady?.(w);
+      html += `<div class="slot${max ? ' max' : ''}${w.def.evolved ? ' evo' : ''}${ready ? ' ready' : ''}">${img(weaponIcon(w.id, w.def))}<span class="wl">${max ? 'M' : w.level}</span></div>`;
     }
     H.wslots.innerHTML = html;
   }
@@ -310,7 +311,7 @@ export function createUI(startRun) {
     slowT -= dt;
     if (slowT <= 0) {
       slowT = 0.2;
-      let k = ''; for (const w of G.arsenal?.list || []) k += w.id + w.level + ',';
+      let k = ''; for (const w of G.arsenal?.list || []) k += w.id + w.level + (G.progression?.evolutionReady?.(w) ? 'R' : '') + ',';
       if (k !== wKey) { wKey = k; rebuildWeapons(); }
       k = ''; const it = G.progression?.items || {}; for (const id in it) k += id + it[id] + ',';
       if (k !== iKey) { iKey = k; rebuildItems(); }
@@ -401,9 +402,10 @@ export function createUI(startRun) {
   // lower thirds (bottom-left captions) and big emergency alerts (top) each run one at a time
   const ltQ = [], alQ = [];
   let ltT = 0, alT = 0, ltEl = null, alEl = null;
-  function lowerThird(en, jaTxt, tag = 'LIVE', kind = 'info', icon = null) {
-    if (ltQ.length > 3) ltQ.shift();
-    ltQ.push({ en, ja: jaTxt, tag, kind, icon });
+  function lowerThird(en, jaTxt, tag = 'LIVE', kind = 'info', icon = null, urgent = false) {
+    if (ltQ.length > 3) urgent ? ltQ.pop() : ltQ.shift();
+    const c = { en, ja: jaTxt, tag, kind, icon };
+    if (urgent) { ltQ.unshift(c); if (ltEl && ltT > 0.6) ltT = 0.6; } else ltQ.push(c); // urgent cuts the current caption short
   }
   function alertBanner(title, jaTitle, body, jaBody, kind = 'alert') {
     if (alQ.length > 2) alQ.shift();
@@ -477,6 +479,19 @@ export function createUI(startRun) {
     if (!G.run || G.state !== 'play') return;
     lowerThird('SUPPLY DROP: CRATE ON THE GROUND', '補給物資 ・ 回収せよ', 'SUPPLY', 'supply', glyphIcon('crate', '#ffd400'));
     news('SUPPLY CRATE SIGHTED. FOLLOW THE YELLOW MARKER', '補給物資', true);
+  });
+  ev.on('itemAdded', (id) => {
+    if (!G.run || !ITEM_DEFS[id]?.evo) return;
+    const ci = G.progression?.catalystInfo?.(id);
+    if (!ci || ci.evolved || ci.ready) return;
+    const wn = ci.weaponName.toUpperCase();
+    lowerThird(ci.owned ? `CATALYST STORED: MAX ${wn} (LV ${ci.level}/${ci.max})` : `CATALYST STORED: FIND ${wn}`, '触媒 保管 ・ 最大レベルで進化', 'MUTATION', 'evo', glyphIcon('flask', '#ff5ad0'));
+  });
+  ev.on('evolutionReady', (id, into) => {
+    if (!G.run) return;
+    const from = (WEAPON_DEFS[id]?.name || id).toUpperCase(), to = (WEAPON_DEFS[into]?.name || into).toUpperCase();
+    lowerThird(`EVOLUTION READY: ${from} > ${to}`, '進化可能 ・ 補給物資 投下', 'MUTATION', 'evo', weaponIcon(into, WEAPON_DEFS[into]), true);
+    news(`${from} CAN EVOLVE. SUPPLY CRATE INBOUND`, '進化可能', true);
   });
   ev.on('musicChange', (tg) => {
     if (!G.run || G.state !== 'play') return;
@@ -793,10 +808,19 @@ export function createUI(startRun) {
         <p>${esc(c.desc)}</p>${tags ? `<div class="tags">${tags}</div>` : ''}
         <p class="hint"><i class="pg x"></i><span class="h0">${banishMode ? 'BANISH FOR THIS RUN' : 'TAKE THIS'}</span><span class="h1">TAP AGAIN TO ${banishMode ? 'BANISH' : 'CONFIRM'}</span></p>`;
       const rc = RARITY_COL[rarity] || RARITY_COL.common;
+      let cat = '';
+      const ci = c.type === 'item' && ITEM_DEFS[c.id]?.evo ? G.progression?.catalystInfo?.(c.id) : null;
+      if (ci && !ci.evolved) {
+        const wn = esc(ci.weaponName.toUpperCase());
+        cat = ci.owned
+          ? (ci.level >= ci.max ? `<span class="cat ok">CATALYST: ${wn} IS MAXED, EVOLVES AT THE NEXT CRATE</span>`
+            : `<span class="cat">CATALYST: ${wn} LV ${ci.level}/${ci.max}, EVOLVES ONCE MAXED</span>`)
+          : `<span class="cat no">CATALYST FOR ${wn} (YOU DON'T HAVE IT)</span>`;
+      }
       return `<button class="mi crow r-${rarity}" data-nav data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${rc}">
         <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
         <span class="mt"><b>${esc(c.name)}</b><span class="sub">${isNew ? '<em class="new">NEW</em>' : `<em class="lv">LV${cur + 1}</em>`}${evo ? '' : pips(max, cur, cur)}<span class="rt" style="color:${rc}">${typeLbl}${evo ? '' : ' / ' + rarity.toUpperCase()}</span></span>
-          <span class="cd">${esc(c.desc || '')}</span></span>
+          <span class="cd">${esc(c.desc || '')}</span>${cat}</span>
         <span class="key">${i + 1}</span></button>`;
     }).join('');
     const cost = typeof pr.rerollCost === 'function' ? pr.rerollCost() : pr.rerollCost;
