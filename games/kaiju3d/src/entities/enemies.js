@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import { G } from '../core/game.js';
 import { SpatialHash } from '../core/spatial.js';
 import { InstancedModel } from '../core/instancing.js';
+import { enemyOutlinePart, ELITE_OUTLINE } from '../engine/outline.js';
 import { yawOf, damp, segDist } from '../core/math.js';
 import { hurtPlayer } from '../core/combat.js';
 
@@ -59,10 +60,10 @@ export function createEnemies() {
         e.mesh = def.build(e);
         G.scene.add(e.mesh);
       } else if (def.parts) {
-        if (!models[id]) models[id] = new InstancedModel(G.scene, def.parts, def.capacity);
+        if (!models[id]) models[id] = new InstancedModel(G.scene, [...def.parts, ...(def.outline === false ? [] : [enemyOutlinePart(def.parts)])], def.capacity);
         e.idx = models[id].alloc();
         if (e.idx < 0) return null; // pool full: skip
-        if (opts.elite) models[id].tint(e.idx, 0xff8080);
+        if (opts.elite) { models[id].tint(e.idx, 0xff8080); models[id].outline(e.idx, ELITE_OUTLINE); }
       }
       def.init?.(e, opts);
       list.push(e);

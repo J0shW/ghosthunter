@@ -24,6 +24,7 @@ import { worldToScreen } from '../engine/renderer.js';
 import { CHARACTERS } from '../content/characters.js';
 import { WEAPON_DEFS, MAX_WEAPONS } from '../systems/arsenal.js';
 import { ITEM_DEFS } from '../content/items.js';
+import { crateUI } from '../content/crateArt.js';
 import { LAB, buyLab } from '../content/lab.js';
 import {
   RARITY_COL, weaponIcon, itemIcon, labIcon, glyphIcon, choiceIcon, ditherVignette, noiseURL, stripesURL, scanlineURL,
@@ -42,23 +43,6 @@ const WAVE_JA = [
   [/CONVOY/, '輸送部隊を確認'], [/SUPPLY/, '補給物資 投下'], [/ELITE/, '精鋭部隊 出動'], [/FALL BACK/, '全部隊 後退せよ'],
   [/MASSIVE SIGNAL/, '巨大反応を確認'], [/^FINAL$/, '最終兵器 出現'], [/OMEGA/, '最終兵器 出現'], [/^WARNING/, '警告'],
   [/SHIELD/, 'シールド展開'], [/PHASE|ENRAGE|OVERDRIVE|RAGE/, '兵器 暴走'],
-];
-const HEADLINES = [
-  ['ALL TRAIN LINES SUSPENDED UNTIL FURTHER NOTICE', '全線 運転見合わせ'],
-  ['RAMEN SHOP OWNER: "WE ARE STILL OPEN"', 'ラーメン店 営業中'],
-  ['WEATHER: CLEAR NIGHT, 40% CHANCE OF TANKS', '天気 晴れ 時々 戦車'],
-  ['KARAOKE BOX DECLARED OFFICIAL SHELTER', 'カラオケ 避難所に指定'],
-  ['VENDING MACHINES OUT OF CORN SOUP CITYWIDE', '自動販売機 売り切れ'],
-  ['MAYOR ASKS RESIDENTS TO "PLEASE STOP FILMING"', '撮影はお控えください'],
-  ['STOCKS: CONSTRUCTION SECTOR UP 900%', '建設株 急上昇'],
-  ['INSURERS CLARIFY "ACT OF KAIJU" CLAUSE', '保険会社 声明を発表'],
-  ['DEFENSE CORPS: "SITUATION UNDER CONTROL"', '防衛隊「問題なし」'],
-  ['LOCAL MAN\'S BICYCLE SURVIVES. HOUSE DOES NOT.', '自転車は無事'],
-  ['SCHOOLS CLOSED TOMORROW. STUDENTS CHEER.', '明日は休校'],
-  ['EVACUATION ORDER IN EFFECT FOR ALL WARDS', '避難指示 発令中'],
-  ['PLEASE STAY INDOORS AND AWAY FROM WINDOWS', '外出を控えてください'],
-  ['PACHINKO HALL REPORTS RECORD NIGHT', 'パチンコ店 満員'],
-  ['TRAFFIC: ALL ROUTES CLOSED. ALL OF THEM.', '交通情報 全面通行止め'],
 ];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -132,62 +116,51 @@ export function createUI(startRun) {
   const alertBox = el('div', 'alerts');
   const screen = el('div', 'screen');
   const stickBase = el('div', 'stick'); const stickKnob = el('div', 'knob'); stickBase.appendChild(stickKnob);
-  root.append(crt, fxLayer, stickBase, hud, alertBox, bannerBox, screen);
+  const chestLayer = el('div', 'chestlayer'); // crate-opening animation lives outside the screen so re-renders don't restart it
+  root.append(crt, fxLayer, stickBase, hud, alertBox, bannerBox, screen, chestLayer);
   const gameCanvas = document.getElementById('game');
 
   // ---------------------------------------------------------------- HUD
+  // Kept lean: vitals and pause on top; weapons, clock, threat and biomass under them;
+  // the two action buttons at the bottom. Everything else (items, kills, combo, news)
+  // lives in the pause screen or the end report.
   hud.innerHTML = `
     <div class="hud-top">
-      <div class="onair">
-        <div class="live"><i></i>LIVE<span class="ja">生中継</span></div>
-        <div class="tc"><small>TC</small><span class="tcv">00:00:00</span><span class="tcf">:00</span></div>
-      </div>
-      <div class="bossbars"></div>
-      <button class="pausebtn" data-btn="pause" aria-label="Pause"><i></i><i></i></button>
-    </div>
-    <div class="vitals">
       <div class="lvbox"><small>LV</small><b>1</b></div>
       <div class="bars">
-        <div class="hpbar"><div class="lag"></div><div class="fill"></div><span class="lbl">HP</span><span class="txt"></span></div>
-        <div class="xpbar"><div class="fill"></div><div class="flash"></div><span class="lbl">EXP</span><span class="xn"></span><span class="lvup">LEVEL UP!</span><div class="xppop"></div></div>
+        <div class="hpbar"><div class="lag"></div><div class="fill"></div><span class="txt"></span></div>
+        <div class="xpbar"><div class="fill"></div><div class="flash"></div><span class="lvup">LEVEL UP!</span><div class="xppop"></div></div>
       </div>
-      <div class="defcon"><b>DEFCON 5</b><span class="ja">警戒レベル5</span></div>
+      <button class="pausebtn" data-btn="pause" aria-label="Pause"><i></i><i></i></button>
     </div>
     <div class="midrow">
-      <div class="loadout"><div class="wslots"></div><div class="items"></div></div>
+      <div class="wslots"></div>
       <div class="rstats">
-        <div class="stat kills">${img(glyphIcon('skull', '#f4f1e8'))}<b>0</b></div>
+        <div class="tc"><span class="tcv">0:00</span><span class="defcon"><b>DEFCON 5</b></span></div>
         <div class="stat gold">${img(glyphIcon('helix', '#5ff07a'))}<b>0</b></div>
-        <div class="combo"><div class="cnum"></div><div class="cbar"><div></div></div></div>
       </div>
     </div>
+    <div class="bossbars"></div>
     <div class="arrows"></div>
     <div class="actions">
       <button class="dashbtn" data-btn="dash"><span class="cool"><span></span></span><span class="lbl"><i class="pg s"></i>DASH</span></button>
       <button class="specialbtn" data-btn="special"><span class="cool"><span></span></span><span class="lbl"><i class="pg t"></i><span class="sp-name">SPECIAL</span><span class="sp-state">READY</span></span></button>
     </div>
-    <div class="downed"><div class="dw-in"><b>KAIJU DOWN</b><span class="ja">怪獣 沈黙</span><small class="dw-by"></small></div></div>
-    <div class="ticker">
-      <div class="tk-tag">NEWS<span class="ja">速報</span></div>
-      <div class="tk-win"><div class="tk-text"></div></div>
-      <div class="bug">KTV<b>8</b></div>
-    </div>`;
+    <div class="downed"><div class="dw-in"><b>KAIJU DOWN</b><span class="ja">怪獣 沈黙</span><small class="dw-by"></small></div></div>`;
   const q = (s, r = hud) => r.querySelector(s);
   const H = {
-    xp: q('.xpbar'), xpFill: q('.xpbar .fill'), xpN: q('.xpbar .xn'), xpPop: q('.xppop'), lv: q('.lvbox b'), lvbox: q('.lvbox'),
+    xp: q('.xpbar'), xpFill: q('.xpbar .fill'), xpPop: q('.xppop'), lv: q('.lvbox b'), lvbox: q('.lvbox'),
     hp: q('.hpbar'), hpFill: q('.hpbar .fill'), hpLag: q('.hpbar .lag'), hpTxt: q('.hpbar .txt'),
-    wslots: q('.wslots'), items: q('.items'),
-    tcv: q('.tcv'), tcf: q('.tcf'), tc: q('.tc'), live: q('.live'),
-    defcon: q('.defcon'), defconB: q('.defcon b'), defconJ: q('.defcon .ja'),
-    combo: q('.combo'), comboNum: q('.combo .cnum'), comboBar: q('.combo .cbar div'),
-    kills: q('.kills b'), gold: q('.gold b'),
+    wslots: q('.wslots'),
+    tcv: q('.tcv'), tc: q('.tc'),
+    defcon: q('.defcon'), defconB: q('.defcon b'),
+    gold: q('.gold b'),
     bossbars: q('.bossbars'), arrows: q('.arrows'),
     special: q('.specialbtn'), specialCool: q('.specialbtn .cool span'), specialName: q('.sp-name'), specialState: q('.sp-state'),
     dash: q('.dashbtn'), dashCool: q('.dashbtn .cool span'),
-    tkWin: q('.tk-win'), tkText: q('.tk-text'),
     downed: q('.downed'), downBy: q('.dw-by'),
   };
-  let hpLagV = 1, wKey = '', iKey = '', slowT = 0;
+  let hpLagV = 1, wKey = '', slowT = 0;
   let xpAcc = 0, xpAccT = 0, xpFlashT = 0, lvUpT = 0;
   const bossPool = [], arrowPool = [], crateArrows = [];
   let lmArrow = null;
@@ -232,27 +205,17 @@ export function createUI(startRun) {
       const w = list[i];
       if (!w) { html += '<div class="slot empty"></div>'; continue; }
       const max = w.level >= (w.def.maxLevel || 8);
-      html += `<div class="slot${max ? ' max' : ''}${w.def.evolved ? ' evo' : ''}">${img(weaponIcon(w.id, w.def))}<span class="wl">${max ? 'M' : w.level}</span></div>`;
+      const ready = !!G.progression?.evolutionReady?.(w);
+      html += `<div class="slot${max ? ' max' : ''}${w.def.evolved ? ' evo' : ''}${ready ? ' ready' : ''}">${img(weaponIcon(w.id, w.def))}<span class="wl">${max ? 'M' : w.level}</span></div>`;
     }
     H.wslots.innerHTML = html;
   }
-  function rebuildItems() {
-    const items = G.progression?.items || {};
-    let html = '';
-    for (const id in items) {
-      const d = ITEM_DEFS[id]; if (!d || !items[id]) continue;
-      html += `<div class="item r-${d.rarity || 'common'}">${img(itemIcon(id, d))}${items[id] > 1 ? `<b>${items[id]}</b>` : ''}</div>`;
-    }
-    H.items.innerHTML = html;
-  }
-
   function updateHUD(dt) {
     const r = G.run, p = G.player;
     if (!r || !p) return;
     // xp + level: fill snapped to whole pixels of a segmented gauge
     const xpF = clamp01(r.xp / (r.xpNext || 1));
     setStyle(H.xpFill, 'transform', `scaleX(${(Math.floor(xpF * 40) / 40).toFixed(3)})`);
-    setText(H.xpN, `${Math.floor(r.xp)}/${Math.round(r.xpNext || 0)}`);
     setText(H.lv, String(r.level));
     if (xpAccT > 0) { xpAccT -= dt; if (xpAccT <= 0) xpAcc = 0; }
     if (xpFlashT > 0) xpFlashT -= dt;
@@ -265,10 +228,9 @@ export function createUI(startRun) {
     setText(H.hpTxt, `${Math.ceil(Math.max(0, p.hp))}/${Math.round(maxHp)}`);
     setClass(H.hp, 'low', hpF < 0.3);
     setStyle(lowhp, 'opacity', hpF < 0.35 && !p.dead ? ((0.35 - hpF) / 0.35 * 0.7 + 0.3).toFixed(2) : '0');
-    // timecode: HH:MM:SS:FF of the broadcast (frames at 30 fps)
+    // run clock m:ss
     const t = r.time || 0, s = Math.floor(t);
-    setText(H.tcv, `${p2(Math.floor(s / 3600))}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}`);
-    setText(H.tcf, ':' + p2(Math.floor((t % 1) * 30)));
+    setText(H.tcv, `${Math.floor(s / 60)}:${p2(s % 60)}`);
     const left = RUN_LENGTH - t;
     setClass(H.tc, 'final', !!r.finalBoss || left <= 0);
     setClass(H.tc, 'soon', left > 0 && left < 30);
@@ -278,21 +240,11 @@ export function createUI(startRun) {
         H.defcon._th = th;
         const fin = th === 'FINAL';
         setText(H.defconB, fin ? 'DEFCON 0' : th || 'DEFCON 5');
-        setText(H.defconJ, fin ? '最終警戒' : waveJa(th));
         const lvl = +(th.match(/\d/) || [5])[0];
         setClass(H.defcon, 'hot', fin || lvl <= 2);
       }
     }
-    setText(H.kills, fmtNum(r.kills));
     setText(H.gold, fmtNum(r.gold));
-    // combo
-    const showCombo = r.combo >= 2;
-    setClass(H.combo, 'on', showCombo);
-    if (showCombo) {
-      setText(H.comboNum, `x${r.combo} COMBO`);
-      setStyle(H.comboBar, 'transform', `scaleX(${clamp01(r.comboTimer / 3).toFixed(2)})`);
-      setClass(H.combo, 'hot', r.combo >= 20);
-    }
     // special + dash plates: the dark cooldown shutter drops in 3 px (one plate pixel) steps
     const sc = clamp01(p.specialCharge ?? 1);
     setStyle(H.specialCool, 'height', `${Math.ceil((1 - sc) * 22) * 3}px`);
@@ -310,10 +262,8 @@ export function createUI(startRun) {
     slowT -= dt;
     if (slowT <= 0) {
       slowT = 0.2;
-      let k = ''; for (const w of G.arsenal?.list || []) k += w.id + w.level + ',';
+      let k = ''; for (const w of G.arsenal?.list || []) k += w.id + w.level + (G.progression?.evolutionReady?.(w) ? 'R' : '') + ',';
       if (k !== wKey) { wKey = k; rebuildWeapons(); }
-      k = ''; const it = G.progression?.items || {}; for (const id in it) k += id + it[id] + ',';
-      if (k !== iKey) { iKey = k; rebuildItems(); }
     }
     // bosses (no allocation: walk the list directly)
     const all = G.enemies?.bosses || [];
@@ -364,46 +314,16 @@ export function createUI(startRun) {
     }
   }
 
-  // ---------------------------------------------------------------- news ticker
-  const TK_SPEED = 64; // px/s
-  const tk = { x: 0, w: 0, q: [], fun: 0, stat: 0, started: false };
-  function news(en, jaTxt, hot) {
-    if (tk.q.length > 6) tk.q.shift();
-    tk.q.push({ en, ja: jaTxt, hot });
-  }
-  function statusLine() {
-    const r = G.run || {};
-    const lines = [
-      [`KILLS ${fmtNum(r.kills)}  SCORE ${Math.round(r.score || 0).toLocaleString('en-US')}`, '現在の被害状況'],
-      [`${fmtNum(r.buildings)} BUILDINGS DESTROYED`, `建物${fmtNum(r.buildings)}棟 倒壊`],
-      [`THREAT LEVEL: ${String(G.director?.threat || 'DEFCON 5')}`, waveJa(String(G.director?.threat || 'DEFCON 5'))],
-    ];
-    return lines[(tk.stat++) % lines.length];
-  }
-  function tickerFill() {
-    const seg = [];
-    while (tk.q.length && seg.length < 2) seg.push(tk.q.shift());
-    if (seg.length < 2) { const s = statusLine(); seg.push({ en: s[0], ja: s[1] }); }
-    if (seg.length < 3) { const h = HEADLINES[(tk.fun = (tk.fun + 1 + Math.floor(Math.random() * 3)) % HEADLINES.length)]; seg.push({ en: h[0], ja: h[1] }); }
-    H.tkText.innerHTML = seg.map((s) => `<span class="tk-item${s.hot ? ' hot' : ''}">${esc(s.en)}${s.ja ? ` <span class="ja">${esc(s.ja)}</span>` : ''}</span>`).join('<span class="tk-sep">■</span>') + '<span class="tk-sep">■</span>';
-    tk.w = H.tkText.offsetWidth;
-    tk.x = H.tkWin.offsetWidth || innerWidth;
-  }
-  function updateTicker(dt) {
-    if (!hud.classList.contains('show')) return;
-    if (!tk.started) { tk.started = true; tickerFill(); }
-    tk.x -= dt * TK_SPEED;
-    if (tk.x < -tk.w) tickerFill();
-    setStyle(H.tkText, 'transform', `translateX(${Math.round(tk.x)}px)`);
-  }
+  function news() { /* the news ticker was removed to keep the screen clear */ }
 
   // ---------------------------------------------------------------- captions and alerts
   // lower thirds (bottom-left captions) and big emergency alerts (top) each run one at a time
   const ltQ = [], alQ = [];
   let ltT = 0, alT = 0, ltEl = null, alEl = null;
-  function lowerThird(en, jaTxt, tag = 'LIVE', kind = 'info', icon = null) {
-    if (ltQ.length > 3) ltQ.shift();
-    ltQ.push({ en, ja: jaTxt, tag, kind, icon });
+  function lowerThird(en, jaTxt, tag = 'LIVE', kind = 'info', icon = null, urgent = false) {
+    if (ltQ.length > 3) urgent ? ltQ.pop() : ltQ.shift();
+    const c = { en, ja: jaTxt, tag, kind, icon };
+    if (urgent) { ltQ.unshift(c); if (ltEl && ltT > 0.6) ltT = 0.6; } else ltQ.push(c); // urgent cuts the current caption short
   }
   function alertBanner(title, jaTitle, body, jaBody, kind = 'alert') {
     if (alQ.length > 2) alQ.shift();
@@ -452,7 +372,7 @@ export function createUI(startRun) {
 
   // ---------------------------------------------------------------- events
   const ev = G.events;
-  let lastHeal = -9, dyingSeen = false;
+  let dyingSeen = false;
   ev.on('waveEvent', (label, opt) => {
     const s = String(label);
     lowerThird(s, opt?.ja || waveJa(s), 'BREAKING', 'wave');
@@ -478,6 +398,19 @@ export function createUI(startRun) {
     lowerThird('SUPPLY DROP: CRATE ON THE GROUND', '補給物資 ・ 回収せよ', 'SUPPLY', 'supply', glyphIcon('crate', '#ffd400'));
     news('SUPPLY CRATE SIGHTED. FOLLOW THE YELLOW MARKER', '補給物資', true);
   });
+  ev.on('itemAdded', (id) => {
+    if (!G.run || !ITEM_DEFS[id]?.evo) return;
+    const ci = G.progression?.catalystInfo?.(id);
+    if (!ci || ci.evolved || ci.ready) return;
+    const wn = ci.weaponName.toUpperCase();
+    lowerThird(ci.owned ? `CATALYST STORED: MAX ${wn} (LV ${ci.level}/${ci.max})` : `CATALYST STORED: FIND ${wn}`, '触媒 保管 ・ 最大レベルで進化', 'MUTATION', 'evo', glyphIcon('flask', '#ff5ad0'));
+  });
+  ev.on('evolutionReady', (id, into) => {
+    if (!G.run) return;
+    const from = (WEAPON_DEFS[id]?.name || id).toUpperCase(), to = (WEAPON_DEFS[into]?.name || into).toUpperCase();
+    lowerThird(`EVOLUTION READY: ${from} > ${to}`, '進化可能 ・ 補給物資 投下', 'MUTATION', 'evo', weaponIcon(into, WEAPON_DEFS[into]), true);
+    news(`${from} CAN EVOLVE. SUPPLY CRATE INBOUND`, '進化可能', true);
+  });
   ev.on('musicChange', (tg) => {
     if (!G.run || G.state !== 'play') return;
     lowerThird(`NOW PLAYING: ${tg === 'night' ? 'MIDNIGHT EXPRESSWAY' : 'NEON GROOVE'}`, tg === 'night' ? '真夜中の高速道路' : 'ネオン・グルーヴ', 'FM 8', 'info', glyphIcon('sound', '#f4f1e8'));
@@ -495,22 +428,10 @@ export function createUI(startRun) {
     const d = WEAPON_DEFS[into];
     lowerThird(`EVOLUTION: ${(d?.name || into).toUpperCase()}`, '進化', 'MUTATION', 'evo', weaponIcon(into, d));
   });
-  ev.on('weaponAdded', (id, level) => {
-    if (!G.run || (G.run.time || 0) < 0.5) return;
-    const d = WEAPON_DEFS[id]; if (!d) return;
-    const tag = G.state === 'chest' ? 'SUPPLY' : `LV ${G.run.level}`;
-    lowerThird(level > 1 ? `${d.name} LV ${level}` : `NEW WEAPON: ${d.name}`, level > 1 ? '強化' : '新兵器', tag, 'info', weaponIcon(id, d));
-  });
-  ev.on('itemAdded', (id, count) => {
-    const d = ITEM_DEFS[id]; if (!d || !G.run) return;
-    const tag = G.state === 'chest' ? 'SUPPLY' : `LV ${G.run.level}`;
-    lowerThird(`${d.name}${count > 1 ? ' x' + count : ''}`, `${RARITY_JA[d.rarity] || ''} 獲得`, tag, 'r-' + (d.rarity || 'common'), itemIcon(id, d));
-  });
   ev.on('pickup', (pk) => {
     const k = pk?.kind;
     if (k === 'magnet') lowerThird('MAGNET: ALL SAMPLES COLLECTED', '磁力', 'PICKUP', 'info', glyphIcon('magnet', '#e01b24'));
     else if (k === 'bomb') { lowerThird('AIR STRIKE CALLED IN', '空爆', 'PICKUP', 'wave', glyphIcon('star', '#ffae42')); wobble(0.9); }
-    else if (k === 'heal' && G.time - lastHeal > 6) { lastHeal = G.time; lowerThird('FIELD RATIONS: HP RESTORED', '体力回復', 'PICKUP', 'good', glyphIcon('heart', '#e01b24')); }
   });
   ev.on('playerHit', (amount) => {
     restartAnim(flash, 'go');
@@ -525,18 +446,13 @@ export function createUI(startRun) {
     if (xpFlashT <= 0) { xpFlashT = 0.12; restartAnim(H.xp, 'gain'); restartAnim(H.xpPop, 'go'); }
   });
   ev.on('levelUp', () => { restartAnim(H.lvbox, 'pop'); setClass(H.xp, 'lvl', true); lvUpT = 1.6; });
-  let bAnn = 0, kAnn = 0;
-  ev.on('buildingDown', () => { const b = G.run?.buildings || 0; if (b >= bAnn + 25) { bAnn = b - (b % 25); news(`${b} BUILDINGS DESTROYED`, `建物${b}棟 倒壊`); } });
-  ev.on('enemyKilled', () => { const k = G.run?.kills || 0; if (k >= kAnn + 500) { kAnn = k - (k % 500); news(`DEFENSE CORPS LOSSES PASS ${k}`, `被害 ${k}`); } });
-  ev.on('special', () => { if (G.player?.def?.special?.name) news(`EYEWITNESS: "${G.player.def.special.name.toUpperCase()}" SEEN DOWNTOWN`, '目撃情報'); });
   ev.on('runStart', () => {
     ltQ.length = 0; alQ.length = 0; ltEl?.remove(); alEl?.remove(); ltEl = alEl = null; ltT = alT = 0;
-    hpLagV = 1; wKey = iKey = ''; for (const b of bossPool) b._lagV = 1;
-    bAnn = 0; kAnn = 0; tk.q.length = 0; tk.started = false; xpAcc = 0; xpAccT = 0; lvUpT = 0; dyingSeen = false;
+    hpLagV = 1; wKey = ''; for (const b of bossPool) b._lagV = 1;
+    xpAcc = 0; xpAccT = 0; lvUpT = 0; dyingSeen = false;
     setClass(H.xp, 'lvl', false);
     const d = CHARACTERS[G.run?.characterId] || {};
     lowerThird(`LIVE: ${(d.name || 'KAIJU').toUpperCase()} SIGHTED DOWNTOWN`, `${CHAR_JA[d.id] || '巨大生物'} 市街地に出現`, 'LIVE', 'wave');
-    news(`WE ARE LIVE: ${(d.name || 'KAIJU').toUpperCase()} MAKES LANDFALL`, '生中継', true);
   });
 
   // ---------------------------------------------------------------- portraits
@@ -595,8 +511,9 @@ export function createUI(startRun) {
 
   // ---------------------------------------------------------------- menu kit
   let shown = null, selChar = G.save.lastChar && CHARACTERS[G.save.lastChar] ? G.save.lastChar : 'rex';
+  const nowS = () => performance.now() / 1000; // real time: game time can lag on slow frames
   let showSettings = false, banishMode = false, offerRef = null, offerChoicesRef = null, chestReadyAt = 0, quitArm = false, chestTimer = 0;
-  let titlePhase = 'press', navI = 0, armed = -1, navDesc = [], offerOpenT = 0, saveTimer = 0;
+  let titlePhase = 'press', navI = 0, armed = -1, navDesc = [], offerOpenT = 0;
 
   const sfx = (n, o) => G.audio?.sfx?.(n, o);
   const isUnlocked = (id) => (G.save.unlocked || []).includes(id);
@@ -607,8 +524,7 @@ export function createUI(startRun) {
       <span class="mt"><b>${en}</b>${jaTxt ? `<span class="ja">${esc(jaTxt)}</span>` : ''}</span>${opt.right ? `<span class="mr">${opt.right}</span>` : ''}</button>`;
   const winHead = (en, jaTxt, kind = 'win', right = '') => win('whead', `<b>${en}</b>${ja(jaTxt)}${right ? `<span class="wr">${right}</span>` : ''}`, kind);
   // the controller prompt line ("✕ SELECT  ○ BACK"); entries are tappable when they carry an act
-  const PADK = { x: 'pg x', o: 'pg o', t: 'pg t', s: 'pg s', st: 'pg st', d: 'pg d' };
-  const prompts = (list) => `<div class="prompts">${list.map(([k, txt, act]) => `<span class="pr"${act ? ` data-act="${act}"` : ''}><i class="${PADK[k]}"></i>${txt}</span>`).join('')}</div>`;
+  const prompts = () => ''; // on-screen button legends removed: every action is a real button
   const bio = (n) => `<span class="bio">${img(glyphIcon('helix', '#5ff07a'))}${fmtNum(n)}</span>`;
   const pips = (max, cur, next = -1) => (max > 1 && max <= 12 ? `<span class="pips">${Array.from({ length: max }, (_, k) => `<i class="${k < cur ? 'f' : k === next ? 'n' : ''}"></i>`).join('')}</span>` : '');
 
@@ -775,13 +691,33 @@ export function createUI(startRun) {
     const isNew = c.isNew ?? (cur === 0 && c.type !== 'gold' && c.type !== 'heal');
     return { cur: Math.max(0, cur), max, rarity, isNew, evo };
   }
+  function chestAnimHTML(evoReady) {
+      const A = crateUI();
+      const sparks = Array.from({ length: 14 }, (_, k) => { const a = (k / 14) * Math.PI * 2 + (k % 2) * 0.2, d = 90 + (k % 3) * 40; return `<i class="spk${k % 3 === 0 ? ' w' : ''}" style="--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d * 0.8 - 30).toFixed(0)}px"></i>`; }).join('');
+      return `<div class="chestanim${evoReady ? ' evo' : ''}">
+        <div class="cflash"></div>
+        <div class="cstage">
+          <div class="rays"></div>
+          <div class="cdrop">
+            <div class="crattle">
+              <img class="copen" src="${A.open}" alt=""><div class="cglow"></div>
+              <img class="cbody" src="${A.body}" alt="">
+              <img class="clid" src="${A.lid}" alt="">
+              <div class="sparks">${sparks}</div>
+            </div>
+          </div>
+        </div>
+        ${win('cplate', `<b>${evoReady ? 'EVOLUTION CRATE' : 'SUPPLY DROP'}</b><span class="ja">${evoReady ? '進化物資' : '補給物資'}</span>`, 'gold')}
+      </div>`;
+    }
+
   function renderOffer(chest) {
     const o = G.progression?.offer;
     offerRef = o; offerChoicesRef = o?.choices;
     const choices = o?.choices || [];
     const r = G.run || {}, pr = G.progression || {};
     const evoReady = choices.some((c) => c.type === 'evolve' || c.type === 'evolution');
-    const opening = chest && G.time < chestReadyAt;
+    const opening = chest && nowS() < chestReadyAt;
     navDesc = [];
     const rows = choices.map((c, i) => {
       const { cur, max, rarity, isNew, evo } = choiceInfo(c);
@@ -793,10 +729,26 @@ export function createUI(startRun) {
         <p>${esc(c.desc)}</p>${tags ? `<div class="tags">${tags}</div>` : ''}
         <p class="hint"><i class="pg x"></i><span class="h0">${banishMode ? 'BANISH FOR THIS RUN' : 'TAKE THIS'}</span><span class="h1">TAP AGAIN TO ${banishMode ? 'BANISH' : 'CONFIRM'}</span></p>`;
       const rc = RARITY_COL[rarity] || RARITY_COL.common;
+      let cat = '';
+      const ci = c.type === 'item' && ITEM_DEFS[c.id]?.evo ? G.progression?.catalystInfo?.(c.id) : null;
+      if (ci && !ci.evolved) {
+        const wn = esc(ci.weaponName.toUpperCase());
+        cat = ci.owned
+          ? (ci.level >= ci.max ? `<span class="cat ok">CATALYST: ${wn} IS MAXED, EVOLVES AT THE NEXT CRATE</span>`
+            : `<span class="cat">CATALYST: ${wn} LV ${ci.level}/${ci.max}, EVOLVES ONCE MAXED</span>`)
+          : '';
+      }
+      // weapons: show the catalyst only when you already hold it
+      const wev = c.type === 'weapon' ? WEAPON_DEFS[c.id]?.evolve : null;
+      if (wev && ITEM_DEFS[wev.needs] && !G.arsenal?.has(wev.into)) {
+        const iname = esc(ITEM_DEFS[wev.needs].name.toUpperCase());
+        // only shown once you hold it: no line means you don't have it yet
+        if ((G.progression?.items?.[wev.needs] || 0) > 0) cat = `<span class="cat ok">CATALYST OWNED: ${iname}, EVOLVES AT MAX LEVEL</span>`;
+      }
       return `<button class="mi crow r-${rarity}" data-nav data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${rc}">
         <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
         <span class="mt"><b>${esc(c.name)}</b><span class="sub">${isNew ? '<em class="new">NEW</em>' : `<em class="lv">LV${cur + 1}</em>`}${evo ? '' : pips(max, cur, cur)}<span class="rt" style="color:${rc}">${typeLbl}${evo ? '' : ' / ' + rarity.toUpperCase()}</span></span>
-          <span class="cd">${esc(c.desc || '')}</span></span>
+          <span class="cd">${esc(c.desc || '')}</span>${cat}</span>
         <span class="key">${i + 1}</span></button>`;
     }).join('');
     const cost = typeof pr.rerollCost === 'function' ? pr.rerollCost() : pr.rerollCost;
@@ -817,9 +769,7 @@ export function createUI(startRun) {
     const head = chest
       ? winHead(evoReady ? 'EVOLUTION READY' : 'SUPPLY CRATE', evoReady ? '進化可能' : '補給物資', 'gold', 'CHOOSE 1')
       : winHead(banishMode ? 'BANISH WHICH?' : '<span class="blinky">LEVEL UP!</span>', banishMode ? '除外' : 'レベルアップ', banishMode ? 'red' : 'gold', `LV ${r.level || ''}`);
-    const anim = opening ? `<div class="chestanim"><div class="crate">${img(glyphIcon('crate', '#a89a6a'), 'pi cimg')}</div>${win('', '<b>OPENING...</b><span class="ja">開封中</span>', 'gold')}</div>` : '';
     screen.innerHTML = `<div class="page offer-page${chest ? ' is-chest' : ''}${opening ? ' opening' : ''}${banishMode ? ' banishing' : ''}">
-      ${anim}
       <div class="ocontent">
         ${head}
         ${win('wlist olist', `<div class="crows">${rows}</div>` + (cmd.length ? `<div class="sep"></div><div class="hrow">${cmd.join('')}</div>` : ''), banishMode ? 'red' : 'win')}
@@ -843,6 +793,7 @@ export function createUI(startRun) {
     const stats = st ? KEY.filter((k) => STAT_DEFS[k]).map((k) => {
       const d = STAT_DEFS[k], v = st[k], base = d.base;
       const diff = v - base, good = d.lowerIsBetter ? diff < -1e-6 : diff > 1e-6, bad = d.lowerIsBetter ? diff > 1e-6 : diff < -1e-6;
+      if (k !== 'maxHp' && !good && !bad) return '';
       return `<div class="st${good ? ' up' : bad ? ' down' : ''}"><span>${esc(d.label)}</span><i></i><b>${statValue(k, v)}</b></div>`;
     }).join('') : '';
     return `<div class="bsec"><h3>WEAPONS<span class="ja">武器</span></h3>${ws || '<i class="none">NONE</i>'}</div>
@@ -898,13 +849,10 @@ export function createUI(startRun) {
         ${unl}
         ${dmgHTML ? `<div class="bsec"><h3>DAMAGE BY WEAPON<span class="ja">武器別ダメージ</span></h3>${dmgHTML}</div>` : ''}`)}
       <div class="eside">
-        ${win('memcard', '<i class="mc"></i><div><b>MEMORY CARD SLOT 1</b><span class="mcs">SAVING... DO NOT REMOVE</span></div>', 'grey')}
         ${win('wlist emenu', mi('retry', 'RE-BROADCAST', 'もう一度') + mi('toSelect', 'CHANGE KAIJU', '怪獣変更') + mi('toLab', 'GENE LAB', '研究所') + mi('toTitle', 'TITLE', 'タイトル', { back: 1 }))}
         ${prompts([['d', 'MOVE'], ['x', 'SELECT']])}
       </div>
     </div>`;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { const m = screen.querySelector('.mcs'); if (m) { m.textContent = 'SAVED. 1 BLOCK USED'; m.classList.add('ok'); } }, 1300);
   }
 
   // ---------------------------------------------------------------- cursor
@@ -939,12 +887,12 @@ export function createUI(startRun) {
     root.dataset.state = st;
     screen.className = 'screen s-' + st;
     clearTimeout(chestTimer);
-    clearTimeout(saveTimer);
+    chestLayer.innerHTML = '';
     if (st === 'title') renderTitle();
     else if (st === 'select') renderSelect();
     else if (st === 'lab') renderLab();
     else if (st === 'levelup') { offerOpenT = G.time; renderOffer(false); }
-    else if (st === 'chest') { offerOpenT = G.time; chestReadyAt = G.time + 1.5; renderOffer(true); chestTimer = setTimeout(() => { if (G.state === 'chest') { renderOffer(true); applyNav(); } }, 1550); }
+    else if (st === 'chest') { offerOpenT = G.time; chestReadyAt = nowS() + 1.85; renderOffer(true); chestLayer.innerHTML = chestAnimHTML(!!G.progression?.offer?.evolution); chestTimer = setTimeout(() => { chestLayer.innerHTML = ''; if (G.state === 'chest') { renderOffer(true); applyNav(); } }, 1900); }
     else if (st === 'paused') renderPause();
     else if (st === 'over' || st === 'win') { renderEnd(st === 'win'); if (st === 'over') wobble(1.5); }
     else screen.innerHTML = '';
@@ -967,7 +915,7 @@ export function createUI(startRun) {
   function choose(i) {
     const o = G.progression?.offer;
     if (!o || !o.choices?.[i]) return;
-    if (G.state === 'chest' && G.time < chestReadyAt) return;
+    if (G.state === 'chest' && nowS() < chestReadyAt) return;
     if (banishMode) {
       if ((G.run?.banishes || 0) <= 0) { sfx('error'); return; }
       G.progression.banish?.(i); banishMode = false; armed = -1; sfx('whoosh');
@@ -1038,7 +986,7 @@ export function createUI(startRun) {
       case 'choose': choose(+b.dataset.i); break;
       case 'reroll': reroll(); break;
       case 'banish': toggleBanish(); break;
-      case 'skip': if (!(G.state === 'chest' && G.time < chestReadyAt)) G.progression?.skip?.(); break;
+      case 'skip': if (!(G.state === 'chest' && nowS() < chestReadyAt)) G.progression?.skip?.(); break;
       case 'resume': if (G.state === 'paused') G.state = 'play'; break;
       case 'noquit': quitArm = false; navI = 2; refreshScreen(); break;
       case 'quit':
@@ -1054,7 +1002,7 @@ export function createUI(startRun) {
     if (row && screen.contains(row)) {
       const i = navIndexOf(row);
       // two-step rows: the first tap only points the hand at it
-      if (row.hasAttribute('data-two') && armed !== i && !(G.state === 'chest' && G.time < chestReadyAt)) {
+      if (row.hasAttribute('data-two') && armed !== i && !(G.state === 'chest' && nowS() < chestReadyAt)) {
         navI = i; armed = i; sfx('click'); applyNav(); return;
       }
       if (i >= 0) { navI = i; applyNav(); }
@@ -1148,7 +1096,6 @@ export function createUI(startRun) {
   }
 
   // web fonts arrive after the first paint: re-measure the ticker once they are in
-  document.fonts?.ready?.then(() => { tk.started = false; });
 
   const ui = {
     get shown() { return shown; },
@@ -1170,7 +1117,6 @@ export function createUI(startRun) {
       if (hud.classList.contains('show')) updateHUD(dt);
       updateStick();
       updateCaptions(dt);
-      updateTicker(dt);
       updateCRT(dt);
     },
   };

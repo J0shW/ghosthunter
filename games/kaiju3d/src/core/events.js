@@ -26,6 +26,7 @@
 //  'broadcastCut'    (lm)                    the KTV tower fell
 //  'playerWater'     (inWater)               player entered / left water
 //  'musicChange'     (track)                 the run radio switched ('run' | 'night')
+//  'evolutionReady'  (weaponId, intoId)      weapon maxed + catalyst owned; a crate is on its way
 //  'labBought'     (id, level)             meta upgrade bought in the Lab
 
 export class Events {

@@ -38,19 +38,20 @@ export class InstancedModel {
         new THREE.Vector3(...(p.pos || [0, 0, 0])),
         new THREE.Quaternion().setFromEuler(new THREE.Euler(...(p.rot || [0, 0, 0]))),
         new THREE.Vector3(...(p.scale || [1, 1, 1])));
-      return { mesh, base, local, bob: !!p.bob, spin: p.spin || 0 };
+      return { mesh, base, local, bob: !!p.bob, spin: p.spin || 0, outline: !!p.outline };
     });
     this.free_ = [];
     this.used = 0;      // high-water mark
     this.alive = new Uint8Array(capacity);
     this.flashes = new Float32Array(capacity);
     this.tints = new Array(capacity).fill(null);
+    this.outlines = new Array(capacity).fill(null); // per-instance colour for parts flagged {outline: true}
     this.dirty = false;
   }
   alloc() {
     let i = this.free_.length ? this.free_.pop() : (this.used < this.capacity ? this.used++ : -1);
     if (i < 0) return -1;
-    this.alive[i] = 1; this.tints[i] = null; this.flash(i, 0);
+    this.alive[i] = 1; this.tints[i] = null; this.outlines[i] = null; this.flash(i, 0);
     return i;
   }
   free(i) {
@@ -63,6 +64,8 @@ export class InstancedModel {
   }
   // tint: optional THREE.Color multiplier applied to every part (elite/boss variants)
   tint(i, color) { this.tints[i] = color ? new THREE.Color(color) : null; this.flash(i, this.flashes[i]); }
+  // outline colour for this instance (parts flagged {outline: true}); null = the part's own colour
+  outline(i, color) { this.outlines[i] = color != null ? new THREE.Color(color) : null; this.flash(i, this.flashes[i]); }
   set(i, x, y, z, yaw = 0, scale = 1, bob = 0, tilt = 0) {
     if (i < 0) return;
     _q.setFromEuler(_e.set(tilt, yaw, 0, 'YXZ'));
@@ -79,8 +82,8 @@ export class InstancedModel {
     this.flashes[i] = f;
     const t = this.tints[i];
     for (const p of this.parts) {
-      _c.copy(p.base);
-      if (t) _c.multiply(t);
+      if (p.outline) _c.copy(this.outlines[i] || p.base);
+      else { _c.copy(p.base); if (t) _c.multiply(t); }
       if (f > 0) _c.lerp(_white4, Math.min(1, f));
       p.mesh.setColorAt(i, _c);
     }

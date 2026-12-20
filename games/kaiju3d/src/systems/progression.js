@@ -11,7 +11,8 @@
 //   rerollCost() -> biomass price of the next reroll (0 while free rerolls remain)
 //   xpFor(level) -> xp needed to go from level to level+1
 //   summary() -> { weapons: [{id,name,icon,level,maxLevel,evolved,damage,tags}], items: [{id,name,icon,rarity,count,max,desc}] }
-// Events emitted: levelUp(level), itemAdded(id, count), chestOpened(pickup); weaponAdded comes from arsenal.
+// Events emitted: levelUp(level), itemAdded(id, count), chestOpened(pickup), evolutionReady(weaponId, intoId);
+//   weaponAdded comes from arsenal. When an evolution becomes ready a supply crate drops near the player.
 // Gold: buildings, elites and bosses drop 'gold' pickups (biomass) here.
 
 import { G } from '../core/game.js';
@@ -33,6 +34,9 @@ export function createProgression() {
   const banished = new Set();
   let chestQueue = [];
   let paidRerolls = 0;
+  // evolutions: announce once per weapon, then drop a guaranteed supply crate near the player
+  const evoAnnounced = new Set();
+  let evoCrates = [];
 
   const prog = {
     offer: null,
@@ -110,10 +114,35 @@ export function createProgression() {
     update(dt) {
       updateItems(dt);
       tickWeapons(dt);
+      if (evoCrates.length && G.player && !G.player.dead) {
+        for (const c of evoCrates) c.t -= dt;
+        const due = evoCrates.filter((c) => c.t <= 0);
+        evoCrates = evoCrates.filter((c) => c.t > 0);
+        // one crate on the ground is enough: it opens as an evolution crate
+        if (due.length && !(G.pickups?.list || []).some((pk) => pk.kind === 'chest' && !pk.dead)) {
+          const a = G.rng.next() * Math.PI * 2, p = G.player;
+          G.pickups?.drop('chest', p.x + Math.cos(a) * 7, p.z + Math.sin(a) * 7, 1);
+        }
+      }
+    },
+
+    // weapon at max level + catalyst owned + an evolution to become
+    evolutionReady(w) { return evolutionReady(w); },
+    // catalyst item -> { weaponId, weaponName, owned, level, max, evolved, ready } or null
+    catalystInfo(itemId) {
+      for (const id in WEAPON_DEFS) {
+        const ev = WEAPON_DEFS[id].evolve;
+        if (!ev || ev.needs !== itemId) continue;
+        const w = G.arsenal?.list.find((x) => x.id === id);
+        const evolved = !!G.arsenal?.has(ev.into);
+        return { weaponId: id, weaponName: WEAPON_DEFS[id].name, intoName: WEAPON_DEFS[ev.into]?.name, owned: !!w, level: w?.level || 0, max: WEAPON_DEFS[id].maxLevel, evolved, ready: !!(w && evolutionReady(w)) };
+      }
+      return null;
     },
 
     reset() {
       prog.offer = null; prog.pending = 0; chestQueue = []; paidRerolls = 0;
+      evoAnnounced.clear(); evoCrates = [];
       banished.clear();
       resetItems();
       clearWeapons();
@@ -291,8 +320,18 @@ export function createProgression() {
     else if (c.type === 'evolve') { const w = G.arsenal.evolve(c.id); if (!w) G.arsenal.add(c.into); G.fx?.flash?.(0xffffff, 0.4); }
     else if (c.type === 'gold') G.run.gold += c.value || 25;
     else if (c.type === 'heal') G.player?.heal(G.player.stats.maxHp * (c.value || 0.3));
+    checkEvolutions();
     const sid = c.type === 'evolve' ? c.into : c.id;
     if (seen && (c.type === 'weapon' || c.type === 'item' || c.type === 'evolve') && !seen.includes(sid)) seen.push(sid);
+  }
+
+  function checkEvolutions() {
+    for (const w of G.arsenal?.list || []) {
+      if (evoAnnounced.has(w.id) || !evolutionReady(w)) continue;
+      evoAnnounced.add(w.id);
+      evoCrates.push({ t: 2.5 });
+      G.events.emit('evolutionReady', w.id, w.def.evolve.into);
+    }
   }
 
   // ---- biomass drops ---------------------------------------------------------
