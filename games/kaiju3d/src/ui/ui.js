@@ -840,13 +840,12 @@ export function createUI(startRun) {
             : `<span class="cat">CATALYST: ${wn} LV ${ci.level}/${ci.max}, EVOLVES ONCE MAXED</span>`)
           : `<span class="cat no">CATALYST FOR ${wn} (YOU DON'T HAVE IT)</span>`;
       }
-      // weapons: which item evolves it, and whether you already hold it
+      // weapons: show the catalyst only when you already hold it
       const wev = c.type === 'weapon' ? WEAPON_DEFS[c.id]?.evolve : null;
       if (wev && ITEM_DEFS[wev.needs] && !G.arsenal?.has(wev.into)) {
         const iname = esc(ITEM_DEFS[wev.needs].name.toUpperCase());
-        cat = (G.progression?.items?.[wev.needs] || 0) > 0
-          ? `<span class="cat ok">CATALYST ${iname}: OWNED, EVOLVES AT MAX LEVEL</span>`
-          : `<span class="cat">EVOLVES WITH ${iname} (NOT OWNED YET)</span>`;
+        // only shown once you hold it: no line means you don't have it yet
+        if ((G.progression?.items?.[wev.needs] || 0) > 0) cat = `<span class="cat ok">CATALYST OWNED: ${iname}, EVOLVES AT MAX LEVEL</span>`;
       }
       return `<button class="mi crow r-${rarity}" data-nav data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${rc}">
         <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
