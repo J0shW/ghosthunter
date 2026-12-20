@@ -247,11 +247,40 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(-
 @keyframes evo{50%{color:var(--yel)}}
 .crow.cur .mt b{text-shadow:1px 1px 0 #000}
 .banishing .crow.cur .mt b{color:var(--red-l);text-decoration:line-through}
-.chestanim{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;pointer-events:none}
-.chestanim .cimg{width:120px;height:120px;animation:crate .5s steps(1) infinite}
-@keyframes crate{0%{transform:translate(-4px,0)}25%{transform:translate(4px,-4px)}50%{transform:translate(-2px,0)}75%{transform:translate(4px,0)}}
-.chestanim .win{text-align:center;padding:6px 14px}
-.chestanim .win b{font:16px/16px var(--fd);text-shadow:2px 2px 0 #000}
+.chestlayer{position:absolute;inset:0;pointer-events:none}
+.chestanim{position:absolute;inset:0;background:rgba(4,3,12,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;pointer-events:none;overflow:hidden}
+/* crate art is 64px wide, drawn at 4x; the lid is 68x18, the body 64x36, the open top 64x10 */
+.cstage{position:relative;width:272px;height:184px}
+.cdrop{position:absolute;inset:0;animation:cdrop .3s steps(5) both}
+.crattle{position:absolute;inset:0;animation:crattle .5s steps(1) .35s both}
+.cstage img{position:absolute;image-rendering:pixelated;display:block}
+.cbody{left:8px;top:40px;width:256px;height:144px;animation:csquash .12s steps(2) .3s both}
+.copen{left:8px;top:0;width:256px;height:40px}
+.clid{left:0;top:0;width:272px;height:72px;transform-origin:20% 100%;animation:clid .36s steps(6) .88s both}
+.cglow{position:absolute;left:24px;top:-60px;width:224px;height:100px;background:linear-gradient(0deg,rgba(255,236,140,.95),rgba(255,214,64,0));opacity:0;animation:cglow .4s steps(4) .9s both;mix-blend-mode:screen}
+.chestanim.evo .cglow{background:linear-gradient(0deg,rgba(255,120,230,.95),rgba(255,90,208,0))}
+.rays{position:absolute;left:50%;top:40px;width:520px;height:520px;margin:-260px 0 0 -260px;opacity:0;
+  background:repeating-conic-gradient(from 0deg,rgba(255,220,80,.5) 0 9deg,transparent 9deg 24deg);
+  -webkit-mask:radial-gradient(circle,#000 18%,transparent 62%);mask:radial-gradient(circle,#000 18%,transparent 62%);
+  animation:crays 1.6s steps(12) .88s both}
+.chestanim.evo .rays{background:repeating-conic-gradient(from 0deg,rgba(255,90,208,.55) 0 9deg,transparent 9deg 24deg)}
+.sparks{position:absolute;left:50%;top:24px}
+.spk{position:absolute;width:8px;height:8px;background:#ffd400;box-shadow:2px 2px 0 #7a5a00;opacity:0;animation:cspark .55s steps(6) .9s both}
+.spk.w{background:#fff6c0;width:6px;height:6px}
+.chestanim.evo .spk{background:#ff5ad0;box-shadow:2px 2px 0 #6a1a5a}.chestanim.evo .spk.w{background:#fff}
+.cflash{position:absolute;inset:0;background:#fff;opacity:0;animation:cflash .24s steps(2) .88s both}
+.cplate{text-align:center;padding:6px 16px;animation:cplate .3s steps(3) both}
+.cplate b{display:block;font:16px/16px var(--fd);color:var(--yel-l);text-shadow:2px 2px 0 #000}
+.chestanim.evo .cplate b{color:#ff9ae6}
+@keyframes cdrop{0%{transform:translateY(-420px)}100%{transform:none}}
+@keyframes csquash{0%{transform:scale(1.12,.82);transform-origin:50% 100%}100%{transform:none}}
+@keyframes crattle{0%{transform:translate(-6px,0) rotate(-2deg)}20%{transform:translate(6px,-4px) rotate(2deg)}40%{transform:translate(-4px,0) rotate(-1deg)}60%{transform:translate(8px,-6px) rotate(3deg)}80%{transform:translate(-8px,0) rotate(-3deg)}100%{transform:none}}
+@keyframes clid{0%{transform:none}30%{transform:translate(-10px,-60px) rotate(-12deg)}100%{transform:translate(-70px,-260px) rotate(-38deg);opacity:0}}
+@keyframes cglow{0%{opacity:0;transform:scaleY(.2);transform-origin:50% 100%}100%{opacity:1;transform:none;transform-origin:50% 100%}}
+@keyframes crays{0%{opacity:0;transform:rotate(0) scale(.3)}15%{opacity:1}100%{opacity:1;transform:rotate(60deg) scale(1)}}
+@keyframes cspark{0%{opacity:0;transform:translate(0,0)}1%{opacity:1;transform:translate(0,0)}70%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy))}}
+@keyframes cflash{0%{opacity:0}1%{opacity:.85}100%{opacity:0}}
+@keyframes cplate{0%{transform:scaleY(.1)}100%{transform:none}}
 .offer-page.opening .ocontent{visibility:hidden}
 
 /* pause */

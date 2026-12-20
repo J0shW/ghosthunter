@@ -24,6 +24,7 @@ import { worldToScreen } from '../engine/renderer.js';
 import { CHARACTERS } from '../content/characters.js';
 import { WEAPON_DEFS, MAX_WEAPONS } from '../systems/arsenal.js';
 import { ITEM_DEFS } from '../content/items.js';
+import { crateUI } from '../content/crateArt.js';
 import { LAB, buyLab } from '../content/lab.js';
 import {
   RARITY_COL, weaponIcon, itemIcon, labIcon, glyphIcon, choiceIcon, ditherVignette, noiseURL, stripesURL, scanlineURL,
@@ -132,7 +133,8 @@ export function createUI(startRun) {
   const alertBox = el('div', 'alerts');
   const screen = el('div', 'screen');
   const stickBase = el('div', 'stick'); const stickKnob = el('div', 'knob'); stickBase.appendChild(stickKnob);
-  root.append(crt, fxLayer, stickBase, hud, alertBox, bannerBox, screen);
+  const chestLayer = el('div', 'chestlayer'); // crate-opening animation lives outside the screen so re-renders don't restart it
+  root.append(crt, fxLayer, stickBase, hud, alertBox, bannerBox, screen, chestLayer);
   const gameCanvas = document.getElementById('game');
 
   // ---------------------------------------------------------------- HUD
@@ -610,6 +612,7 @@ export function createUI(startRun) {
 
   // ---------------------------------------------------------------- menu kit
   let shown = null, selChar = G.save.lastChar && CHARACTERS[G.save.lastChar] ? G.save.lastChar : 'rex';
+  const nowS = () => performance.now() / 1000; // real time: game time can lag on slow frames
   let showSettings = false, banishMode = false, offerRef = null, offerChoicesRef = null, chestReadyAt = 0, quitArm = false, chestTimer = 0;
   let titlePhase = 'press', navI = 0, armed = -1, navDesc = [], offerOpenT = 0, saveTimer = 0;
 
@@ -790,13 +793,33 @@ export function createUI(startRun) {
     const isNew = c.isNew ?? (cur === 0 && c.type !== 'gold' && c.type !== 'heal');
     return { cur: Math.max(0, cur), max, rarity, isNew, evo };
   }
+  function chestAnimHTML(evoReady) {
+      const A = crateUI();
+      const sparks = Array.from({ length: 14 }, (_, k) => { const a = (k / 14) * Math.PI * 2 + (k % 2) * 0.2, d = 90 + (k % 3) * 40; return `<i class="spk${k % 3 === 0 ? ' w' : ''}" style="--dx:${(Math.cos(a) * d).toFixed(0)}px;--dy:${(Math.sin(a) * d * 0.8 - 30).toFixed(0)}px"></i>`; }).join('');
+      return `<div class="chestanim${evoReady ? ' evo' : ''}">
+        <div class="cflash"></div>
+        <div class="cstage">
+          <div class="rays"></div>
+          <div class="cdrop">
+            <div class="crattle">
+              <img class="copen" src="${A.open}" alt=""><div class="cglow"></div>
+              <img class="cbody" src="${A.body}" alt="">
+              <img class="clid" src="${A.lid}" alt="">
+              <div class="sparks">${sparks}</div>
+            </div>
+          </div>
+        </div>
+        ${win('cplate', `<b>${evoReady ? 'EVOLUTION CRATE' : 'SUPPLY DROP'}</b><span class="ja">${evoReady ? '進化物資' : '補給物資'}</span>`, 'gold')}
+      </div>`;
+    }
+
   function renderOffer(chest) {
     const o = G.progression?.offer;
     offerRef = o; offerChoicesRef = o?.choices;
     const choices = o?.choices || [];
     const r = G.run || {}, pr = G.progression || {};
     const evoReady = choices.some((c) => c.type === 'evolve' || c.type === 'evolution');
-    const opening = chest && G.time < chestReadyAt;
+    const opening = chest && nowS() < chestReadyAt;
     navDesc = [];
     const rows = choices.map((c, i) => {
       const { cur, max, rarity, isNew, evo } = choiceInfo(c);
@@ -816,6 +839,14 @@ export function createUI(startRun) {
           ? (ci.level >= ci.max ? `<span class="cat ok">CATALYST: ${wn} IS MAXED, EVOLVES AT THE NEXT CRATE</span>`
             : `<span class="cat">CATALYST: ${wn} LV ${ci.level}/${ci.max}, EVOLVES ONCE MAXED</span>`)
           : `<span class="cat no">CATALYST FOR ${wn} (YOU DON'T HAVE IT)</span>`;
+      }
+      // weapons: which item evolves it, and whether you already hold it
+      const wev = c.type === 'weapon' ? WEAPON_DEFS[c.id]?.evolve : null;
+      if (wev && ITEM_DEFS[wev.needs] && !G.arsenal?.has(wev.into)) {
+        const iname = esc(ITEM_DEFS[wev.needs].name.toUpperCase());
+        cat = (G.progression?.items?.[wev.needs] || 0) > 0
+          ? `<span class="cat ok">CATALYST ${iname}: OWNED, EVOLVES AT MAX LEVEL</span>`
+          : `<span class="cat">EVOLVES WITH ${iname} (NOT OWNED YET)</span>`;
       }
       return `<button class="mi crow r-${rarity}" data-nav data-d="${i}" data-act="choose" data-i="${i}" style="--rc:${rc}">
         <span class="ic">${img(choiceIcon(c, WEAPON_DEFS, ITEM_DEFS))}</span>
@@ -841,9 +872,7 @@ export function createUI(startRun) {
     const head = chest
       ? winHead(evoReady ? 'EVOLUTION READY' : 'SUPPLY CRATE', evoReady ? '進化可能' : '補給物資', 'gold', 'CHOOSE 1')
       : winHead(banishMode ? 'BANISH WHICH?' : '<span class="blinky">LEVEL UP!</span>', banishMode ? '除外' : 'レベルアップ', banishMode ? 'red' : 'gold', `LV ${r.level || ''}`);
-    const anim = opening ? `<div class="chestanim"><div class="crate">${img(glyphIcon('crate', '#a89a6a'), 'pi cimg')}</div>${win('', '<b>OPENING...</b><span class="ja">開封中</span>', 'gold')}</div>` : '';
     screen.innerHTML = `<div class="page offer-page${chest ? ' is-chest' : ''}${opening ? ' opening' : ''}${banishMode ? ' banishing' : ''}">
-      ${anim}
       <div class="ocontent">
         ${head}
         ${win('wlist olist', `<div class="crows">${rows}</div>` + (cmd.length ? `<div class="sep"></div><div class="hrow">${cmd.join('')}</div>` : ''), banishMode ? 'red' : 'win')}
@@ -964,11 +993,12 @@ export function createUI(startRun) {
     screen.className = 'screen s-' + st;
     clearTimeout(chestTimer);
     clearTimeout(saveTimer);
+    chestLayer.innerHTML = '';
     if (st === 'title') renderTitle();
     else if (st === 'select') renderSelect();
     else if (st === 'lab') renderLab();
     else if (st === 'levelup') { offerOpenT = G.time; renderOffer(false); }
-    else if (st === 'chest') { offerOpenT = G.time; chestReadyAt = G.time + 1.5; renderOffer(true); chestTimer = setTimeout(() => { if (G.state === 'chest') { renderOffer(true); applyNav(); } }, 1550); }
+    else if (st === 'chest') { offerOpenT = G.time; chestReadyAt = nowS() + 1.85; renderOffer(true); chestLayer.innerHTML = chestAnimHTML(!!G.progression?.offer?.evolution); chestTimer = setTimeout(() => { chestLayer.innerHTML = ''; if (G.state === 'chest') { renderOffer(true); applyNav(); } }, 1900); }
     else if (st === 'paused') renderPause();
     else if (st === 'over' || st === 'win') { renderEnd(st === 'win'); if (st === 'over') wobble(1.5); }
     else screen.innerHTML = '';
@@ -991,7 +1021,7 @@ export function createUI(startRun) {
   function choose(i) {
     const o = G.progression?.offer;
     if (!o || !o.choices?.[i]) return;
-    if (G.state === 'chest' && G.time < chestReadyAt) return;
+    if (G.state === 'chest' && nowS() < chestReadyAt) return;
     if (banishMode) {
       if ((G.run?.banishes || 0) <= 0) { sfx('error'); return; }
       G.progression.banish?.(i); banishMode = false; armed = -1; sfx('whoosh');
@@ -1062,7 +1092,7 @@ export function createUI(startRun) {
       case 'choose': choose(+b.dataset.i); break;
       case 'reroll': reroll(); break;
       case 'banish': toggleBanish(); break;
-      case 'skip': if (!(G.state === 'chest' && G.time < chestReadyAt)) G.progression?.skip?.(); break;
+      case 'skip': if (!(G.state === 'chest' && nowS() < chestReadyAt)) G.progression?.skip?.(); break;
       case 'resume': if (G.state === 'paused') G.state = 'play'; break;
       case 'noquit': quitArm = false; navI = 2; refreshScreen(); break;
       case 'quit':
@@ -1078,7 +1108,7 @@ export function createUI(startRun) {
     if (row && screen.contains(row)) {
       const i = navIndexOf(row);
       // two-step rows: the first tap only points the hand at it
-      if (row.hasAttribute('data-two') && armed !== i && !(G.state === 'chest' && G.time < chestReadyAt)) {
+      if (row.hasAttribute('data-two') && armed !== i && !(G.state === 'chest' && nowS() < chestReadyAt)) {
         navI = i; armed = i; sfx('click'); applyNav(); return;
       }
       if (i >= 0) { navI = i; applyNav(); }
